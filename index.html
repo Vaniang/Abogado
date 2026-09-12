@@ -150,6 +150,7 @@
   button, a { touch-action: manipulation; }
   #mobile-sidebar-backdrop, #notebook-mobile-backdrop { display: none; }
   #mobile-bottom-nav { display: none; }
+  #tablet-ask-lex-button { display: none; }
   #sidebar { padding-left: var(--lex-safe-left); }
   #app-shell-header { padding-top: var(--lex-safe-top); }
   #content-area { scrollbar-gutter: stable; }
@@ -197,6 +198,24 @@
     #app-modal input, #app-modal select, #app-modal textarea,
     #content-area input, #content-area select, #content-area textarea { font-size: 16px; }
     #app-modal button, #content-area button { min-height: 42px; }
+    /* iPad fallback: keep Ask Lex in a stable header position. Safari's
+       collapsing toolbar and the movable Pomodoro widget can cover a
+       bottom-fixed floating action button. */
+    #tablet-ask-lex-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: .45rem;
+      min-width: 2.5rem;
+      min-height: 2.5rem;
+      padding: .55rem .75rem;
+      border-radius: .75rem;
+      color: #fff;
+      background: linear-gradient(90deg, #4338ca, #1d4ed8);
+      box-shadow: 0 6px 16px rgba(30, 64, 175, .2);
+      flex-shrink: 0;
+      touch-action: manipulation;
+    }
   }
 
   @media (max-width: 767px) {
@@ -248,6 +267,7 @@
     .subject-notebook-shell > div:first-child > div { width: 100%; }
     .subject-notebook-shell .subject-tabs { width: 100%; overflow-x: auto; flex-wrap: nowrap; }
     .subject-notebook-shell .subject-tabs button { white-space: nowrap; }
+    #tablet-ask-lex-button span { display: none; }
   }
 
   @media (min-width: 768px) and (max-width: 1023px) {
@@ -580,6 +600,9 @@
   z-index: 95;
   border-radius: 9999px;
   box-shadow: 0 18px 40px rgba(15,23,42,.22);
+  max-width: calc(100vw - 1.5rem - var(--lex-safe-left) - var(--lex-safe-right));
+  visibility: visible;
+  opacity: 1;
 }
 #ask-lex-drawer {
   position: fixed;
@@ -625,6 +648,11 @@
     bottom: calc(9.25rem + var(--lex-safe-bottom));
   }
   #ask-lex-drawer { width: 100vw; }
+}
+@supports (-webkit-touch-callout: none) {
+  /* Use the stable viewport on iOS/iPadOS so browser chrome cannot push the
+     floating action outside the visible screen. */
+  #ask-lex-drawer { height: 100svh; }
 }
 
 /* ============================================================
@@ -780,6 +808,9 @@
                 <h2 id="page-title" class="text-2xl font-bold text-slate-800 serif-text">Dashboard</h2>
             </div>
             <div class="flex items-center gap-2 md:gap-4">
+                <button id="tablet-ask-lex-button" onclick="window.appHandlers.openLexTutor()" aria-label="Ask Lex" title="Ask Lex">
+                    <i class="fas fa-wand-magic-sparkles"></i><span class="text-xs font-black">Ask Lex</span>
+                </button>
                 <button id="lex-alarm-status-btn" onclick="window.appHandlers.openAlarmSettings()" class="lex-alarm-disabled relative flex items-center gap-2 border px-3 py-2 rounded-lg text-xs font-bold transition" title="Open Lex Alarm Center">
                     <i class="fas fa-bell"></i><span id="lex-alarm-status-label">Arm Alarms</span><span id="lex-alarm-status-dot"></span>
                 </button>
