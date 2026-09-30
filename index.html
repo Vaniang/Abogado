@@ -4787,8 +4787,11 @@ async ocrPdf(file, onProgress = () => {}) {
         <button onclick="window.appHandlers.openLinkedDigest('${digest.id}')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm">
         <i class="fas fa-book-open"></i> Open Digest
         </button>
-        <button onclick="window.appHandlers.printLinkedDigest('${digest.id}')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-bold text-slate-600 transition">
-          <i class="fas fa-print text-slate-400"></i> Print
+        <button onclick="window.appHandlers.printLinkedDigest('${digest.id}')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-bold text-slate-600 transition" title="Print full case digest">
+          <i class="fas fa-print text-slate-400"></i> Full Print
+        </button>
+        <button onclick="window.appHandlers.printDigestBriefById('${digest.id}')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-xs font-bold text-indigo-700 transition" title="Print only case title, brief facts, doctrine, and Supreme Court application">
+          <i class="fas fa-file-lines"></i> Print Case Brief
         </button>
         <button onclick="window.appHandlers.editLinkedDigest('${digest.id}')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-blue-50 text-xs font-bold text-blue-600 transition">
           <i class="fas fa-edit"></i> Edit
@@ -4815,7 +4818,7 @@ async ocrPdf(file, onProgress = () => {}) {
   </div>`;
 }).join('');
                 const discussedCount = records.filter(digest => Array.isArray(digest.discussedSubjectIds) && digest.discussedSubjectIds.includes(this.subjectId)).length;
-                area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto"><div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-amber-600">Filtered Master Library</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Case Digests</h3><p class="text-sm text-slate-500 mt-1">These are live master records from the Case Library, displayed only when linked to this subject. Deleting a case from the Case Library removes it here automatically; use Unlink if you want to remove it only from this subject. Pending cases are listed first; discussed cases move to the bottom automatically. When you open a digest, long Facts are formatted into study-friendly bullets without changing the saved master text.</p><p class="text-xs font-bold mt-2 ${discussedCount === records.length && records.length ? 'text-emerald-700' : 'text-slate-500'}"><i class="fas fa-check-circle mr-1"></i>${discussedCount} of ${records.length} case${records.length === 1 ? '' : 's'} discussed</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.linkExistingDigestToCurrentSubject()" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-link mr-2"></i>Link Existing</button><button onclick="window.appHandlers.addDigestForCurrentSubject()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-plus mr-2"></i>New Digest</button></div></div>${records.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-gavel text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No case digests linked yet</h4><p class="text-sm text-slate-500 mt-2">Create a digest here or link an existing record from the consolidated library.</p></div>`}</div></div>`;
+                area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto"><div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-amber-600">Filtered Master Library</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Case Digests</h3><p class="text-sm text-slate-500 mt-1">These are live master records from the Case Library, displayed only when linked to this subject. Deleting a case from the Case Library removes it here automatically; use Unlink if you want to remove it only from this subject. Pending cases are listed first; discussed cases move to the bottom automatically. When you open a digest, long Facts are formatted into study-friendly bullets without changing the saved master text.</p><p class="text-xs font-bold mt-2 ${discussedCount === records.length && records.length ? 'text-emerald-700' : 'text-slate-500'}"><i class="fas fa-check-circle mr-1"></i>${discussedCount} of ${records.length} case${records.length === 1 ? '' : 's'} discussed</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.printAllSubjectCaseDoctrines()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm" title="Print all linked cases together: Title, Brief Facts, complete Doctrine, and Supreme Court Application"><i class="fas fa-print mr-2"></i>Print All Case Doctrines</button><button onclick="window.appHandlers.linkExistingDigestToCurrentSubject()" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-link mr-2"></i>Link Existing</button><button onclick="window.appHandlers.addDigestForCurrentSubject()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-plus mr-2"></i>New Digest</button></div></div>${records.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-gavel text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No case digests linked yet</h4><p class="text-sm text-slate-500 mt-2">Create a digest here or link an existing record from the consolidated library.</p></div>`}</div></div>`;
             }
         showDoctrines() {
                 this.activeNoteId = null;
@@ -10978,6 +10981,11 @@ getCurrentSubjectContext: () => ({
     title: `<i class="fas fa-book-open text-emerald-600"></i> ${titleDisplay}`,
     content: `
       <div class="notebook-digest-justified">
+      <div class="mb-4 flex justify-end" style="text-align:left;">
+        <button type="button" onclick="window.appHandlers.printDigestBriefById('${digest.id}')" class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm">
+          <i class="fas fa-print"></i> Print Case Brief
+        </button>
+      </div>
       <div class="text-xs text-slate-500 font-medium mb-4 flex flex-wrap items-center gap-2" style="text-align:left;">
         <span class="font-bold text-slate-700">${esc(grNo ? grNo[0] : 'G.R. No. N/A')}</span>
         <span class="text-slate-400">|</span>
@@ -12706,6 +12714,275 @@ await AppDB.add('digests', digestData);
                 }
             },
             // Backward-compatible alias for any older internal call.
+            // V6.6 — Compact Case Brief printout for recitation / exam review.
+            // Prints ONLY: Case Title, Brief Facts, Doctrine, and Supreme Court Application.
+            printDigestBriefById: (id) => {
+                const pools = [
+                    views.subject_notebook?.digestsData,
+                    views.digests?.digests,
+                    views.digests?.allDigests,
+                    views.case_recitation?.digests
+                ].filter(Array.isArray);
+
+                let raw = null;
+                for (const pool of pools) {
+                    raw = pool.find(item => item && item.id === id);
+                    if (raw) break;
+                }
+
+                if (!raw) {
+                    alert('The selected case digest could not be found. Please reopen the Case Library or Subject Notebook and try again.');
+                    return;
+                }
+
+                const d = DigestUtils.normalize(raw);
+                const esc = Security.escapeHTML;
+                const clean = value => String(value || '').replace(/\r/g, '').trim();
+
+                // Prefer the already-prepared "Facts" portion of the Recitation Gist.
+                // This is usually the best short factual statement for oral recitation.
+                let briefFacts = '';
+                try {
+                    const gistParts = DigestUtils.recitationGistParts(d);
+                    briefFacts = clean(gistParts?.facts);
+                } catch (_) {}
+
+                // If no structured gist facts exist, create a conservative extract from
+                // the saved Facts. This does NOT invent or rewrite legal facts.
+                if (!briefFacts) {
+                    const source = clean(d.facts);
+                    if (source) {
+                        const cleanLine = value => String(value || '')
+                            .replace(/^\s*(?:[-•*]|\(?\d{1,3}[\).:-])\s*/u, '')
+                            .trim();
+
+                        let units = source.split(/\n+/).map(cleanLine).filter(Boolean);
+
+                        if (units.length < 2) {
+                            try {
+                                if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+                                    const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+                                    units = [...segmenter.segment(source)]
+                                        .map(part => clean(part.segment))
+                                        .filter(Boolean);
+                                }
+                            } catch (_) {}
+                        }
+
+                        if (units.length < 2) {
+                            units = source
+                                .split(/(?<=[.!?])\s+(?=[A-Z0-9“"'])/)
+                                .map(clean)
+                                .filter(Boolean);
+                        }
+
+                        const selected = [];
+                        let total = 0;
+                        for (const unit of units) {
+                            if (!unit) continue;
+                            if (selected.length >= 6) break;
+                            if (selected.length >= 3 && total + unit.length > 1350) break;
+                            selected.push(unit);
+                            total += unit.length;
+                        }
+                        briefFacts = selected.join(' ');
+                        if (!briefFacts) briefFacts = source.slice(0, 1350).trim();
+                        if (source.length > briefFacts.length && briefFacts && !/[.!?]$/.test(briefFacts)) briefFacts += '…';
+                    }
+                }
+
+                const doctrine = clean(d.doctrine);
+                const application = clean(d.supremeCourtApplication);
+
+                const empty = label => `<p class="brief-empty">No ${esc(label)} has been separately recorded in this digest.</p>`;
+                const paragraph = value => `<div class="brief-text">${esc(value).replace(/\n/g, '<br>')}</div>`;
+
+                const html = `
+                    <article class="case-brief-print">
+                        <header class="case-brief-header">
+                            <p class="case-brief-kicker">CASE BRIEF</p>
+                            <h1>${esc(d.title || raw.title || 'Untitled Case')}</h1>
+                        </header>
+
+                        <section class="case-brief-section">
+                            <h2>I. BRIEF FACTS</h2>
+                            ${briefFacts ? paragraph(briefFacts) : empty('brief facts')}
+                        </section>
+
+                        <section class="case-brief-section">
+                            <h2>II. DOCTRINE OF THE CASE</h2>
+                            ${doctrine ? paragraph(doctrine) : empty('doctrine')}
+                        </section>
+
+                        <section class="case-brief-section">
+                            <h2>III. HOW THE SUPREME COURT APPLIED THE LAW IN THIS CASE</h2>
+                            ${application ? paragraph(application) : empty('Supreme Court application')}
+                        </section>
+                    </article>
+                    <style>
+                        .case-brief-print { font-family: Georgia, 'Times New Roman', serif; color:#111827; }
+                        .case-brief-header { text-align:center; border-bottom:2px solid #111827; padding-bottom:10px; margin-bottom:20px; }
+                        .case-brief-kicker { margin:0 0 5px; font-family:Arial,sans-serif; font-size:9pt; font-weight:700; letter-spacing:.18em; color:#64748b; }
+                        .case-brief-header h1 { margin:0; font-size:16pt; line-height:1.3; text-transform:uppercase; }
+                        .case-brief-section { margin:0 0 20px; }
+                        .case-brief-section h2 { margin:0 0 8px; padding-bottom:4px; border-bottom:1px solid #cbd5e1; font-family:Arial,sans-serif; font-size:10pt; letter-spacing:.04em; page-break-after:avoid; break-after:avoid; }
+                        .brief-text { font-size:11pt; line-height:1.65; text-align:justify; text-justify:inter-word; white-space:normal; overflow-wrap:anywhere; }
+                        .brief-empty { font:italic 10.5pt/1.6 Arial,sans-serif; color:#64748b; }
+                        @media print {
+                            .case-brief-section { break-inside:auto; page-break-inside:auto; }
+                            .case-brief-section h2 { break-after:avoid-page; page-break-after:avoid; }
+                        }
+                    </style>`;
+
+                window.appHandlers.printContent(`Case Brief - ${d.title || raw.title || 'Case'}`, html);
+            },
+
+            // V6.7 — Doctrine Compilation Print
+            // Prints ALL case doctrines linked to the currently open Subject Notebook
+            // in one continuous A4-safe document. Doctrine and SC application are never shortened.
+            printAllSubjectCaseDoctrines: () => {
+                const notebook = views.subject_notebook;
+                if (!notebook || !notebook.subjectId) {
+                    alert('Open a Subject Notebook first, then open its Case Digests tab.');
+                    return;
+                }
+
+                const rawRecords = typeof notebook.linkedDigests === 'function'
+                    ? notebook.linkedDigests()
+                    : (notebook.digestsData || []).filter(d => {
+                        const ids = Array.isArray(d.subjectIds) ? d.subjectIds : [];
+                        return ids.includes(notebook.subjectId) || d.primarySubjectId === notebook.subjectId;
+                    });
+
+                if (!rawRecords.length) {
+                    alert('There are no case digests linked to this subject yet.');
+                    return;
+                }
+
+                const esc = Security.escapeHTML;
+                const clean = value => String(value || '').replace(/\r/g, '').trim();
+
+                const briefFactsFor = d => {
+                    let brief = '';
+                    try {
+                        const parts = DigestUtils.recitationGistParts(d);
+                        brief = clean(parts?.facts);
+                    } catch (_) {}
+                    if (brief) return brief;
+
+                    const source = clean(d.facts);
+                    if (!source) return '';
+
+                    const stripPrefix = value => String(value || '')
+                        .replace(/^\s*(?:[-•*]|\(?\d{1,3}[\).:-])\s*/u, '')
+                        .trim();
+                    let units = source.split(/\n+/).map(stripPrefix).filter(Boolean);
+
+                    if (units.length < 2) {
+                        try {
+                            if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+                                const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+                                units = [...segmenter.segment(source)]
+                                    .map(part => clean(part.segment))
+                                    .filter(Boolean);
+                            }
+                        } catch (_) {}
+                    }
+
+                    if (units.length < 2) {
+                        units = source
+                            .split(/(?<=[.!?])\s+(?=[A-Z0-9“"'])/)
+                            .map(clean)
+                            .filter(Boolean);
+                    }
+
+                    const selected = [];
+                    let chars = 0;
+                    for (const unit of units) {
+                        if (!unit) continue;
+                        if (selected.length >= 6) break;
+                        if (selected.length >= 3 && chars + unit.length > 1350) break;
+                        selected.push(unit);
+                        chars += unit.length;
+                    }
+                    return selected.join(' ') || source.slice(0, 1350).trim();
+                };
+
+                const normalized = rawRecords
+                    .map(raw => ({ raw, d: DigestUtils.normalize(raw) }))
+                    .sort((a, b) => String(a.d.title || '').localeCompare(String(b.d.title || ''), undefined, { sensitivity: 'base' }));
+
+                const caseBlocks = normalized.map(({ raw, d }, index) => {
+                    const facts = briefFactsFor(d);
+                    // IMPORTANT: doctrine/application are intentionally COMPLETE, not excerpted.
+                    const doctrine = clean(d.doctrine);
+                    const application = clean(d.supremeCourtApplication);
+                    const citation = clean(d.citation || d.grNo);
+
+                    const textBlock = (value, missing) => value
+                        ? `<div class="compilation-text">${esc(value).replace(/\n/g, '<br>')}</div>`
+                        : `<p class="compilation-empty">${esc(missing)}</p>`;
+
+                    return `<article class="doctrine-case">
+                        <div class="case-number">CASE ${index + 1} OF ${normalized.length}</div>
+                        <h1>${esc(d.title || raw.title || 'Untitled Case')}</h1>
+                        ${citation ? `<div class="case-citation">${esc(citation)}</div>` : ''}
+
+                        <section>
+                            <h2>BRIEF FACTS</h2>
+                            ${textBlock(facts, 'No brief facts have been recorded for this case.')}
+                        </section>
+
+                        <section class="doctrine-section">
+                            <h2>DOCTRINE OF THE CASE</h2>
+                            ${textBlock(doctrine, 'No doctrine has been separately recorded for this case.')}
+                        </section>
+
+                        <section>
+                            <h2>HOW THE SUPREME COURT APPLIED THE LAW IN THIS CASE</h2>
+                            ${textBlock(application, 'No separate Supreme Court application has been recorded for this case.')}
+                        </section>
+                    </article>`;
+                }).join('');
+
+                const subjectName = notebook.subjectName || 'Subject';
+                const withDoctrine = normalized.filter(({ d }) => clean(d.doctrine)).length;
+                const html = `
+                    <main class="doctrine-compilation">
+                        <header class="compilation-cover">
+                            <div class="cover-kicker">LEX — CASE DOCTRINE COMPILATION</div>
+                            <h1>${esc(subjectName)}</h1>
+                            <p>${normalized.length} linked case${normalized.length === 1 ? '' : 's'} • ${withDoctrine} with recorded doctrine</p>
+                        </header>
+                        ${caseBlocks}
+                    </main>
+                    <style>
+                        .doctrine-compilation { font-family: Georgia, 'Times New Roman', serif; color:#111827; }
+                        .compilation-cover { text-align:center; border-bottom:2px solid #111827; padding-bottom:12px; margin-bottom:22px; }
+                        .cover-kicker { font-family:Arial,sans-serif; font-size:9pt; font-weight:700; letter-spacing:.16em; color:#64748b; }
+                        .compilation-cover h1 { margin:5px 0 4px; font-size:18pt; text-transform:uppercase; line-height:1.25; }
+                        .compilation-cover p { margin:0; font:9.5pt/1.4 Arial,sans-serif; color:#64748b; }
+                        .doctrine-case { margin:0 0 28px; padding:0 0 22px; border-bottom:1.5px solid #94a3b8; break-inside:auto; page-break-inside:auto; }
+                        .doctrine-case + .doctrine-case { padding-top:4px; }
+                        .case-number { font:700 8.5pt/1.3 Arial,sans-serif; letter-spacing:.12em; color:#64748b; margin-bottom:4px; }
+                        .doctrine-case > h1 { margin:0 0 3px; font-size:14pt; line-height:1.3; text-transform:uppercase; break-after:avoid-page; page-break-after:avoid; }
+                        .case-citation { font:italic 9.5pt/1.4 Arial,sans-serif; color:#475569; margin-bottom:14px; }
+                        .doctrine-case section { margin:0 0 17px; break-inside:auto; page-break-inside:auto; }
+                        .doctrine-case section h2 { margin:0 0 7px; padding-bottom:4px; border-bottom:1px solid #cbd5e1; font:700 9.5pt/1.35 Arial,sans-serif; letter-spacing:.035em; break-after:avoid-page; page-break-after:avoid; }
+                        .compilation-text { font-size:10.5pt; line-height:1.62; text-align:justify; text-justify:inter-word; overflow-wrap:anywhere; white-space:normal; }
+                        .compilation-empty { margin:0; font:italic 9.5pt/1.55 Arial,sans-serif; color:#64748b; }
+                        .doctrine-section { background:#f8fafc; border-left:3px solid #334155; padding:10px 12px; }
+                        @media print {
+                            .doctrine-case { break-inside:auto !important; page-break-inside:auto !important; }
+                            .doctrine-case section { break-inside:auto !important; page-break-inside:auto !important; }
+                            .doctrine-case > h1, .doctrine-case section h2 { break-after:avoid-page !important; page-break-after:avoid !important; }
+                            .doctrine-section { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                        }
+                    </style>`;
+
+                window.appHandlers.printContent(`${subjectName} - All Case Doctrines`, html);
+            },
+
             printDigestById: (id) => window.appHandlers.viewDigestPdfById(id),
 
             deleteDigest: async (id) => {
@@ -13082,6 +13359,7 @@ await AppDB.add('digests', digestData);
                                 <div class="digest-card-actions" aria-label="Digest actions">
                                     <button onclick="window.appHandlers.openDigestNotesById('${d.id}')" class="text-slate-500 hover:text-amber-600 transition bg-white border border-slate-300 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Personal Notes"><i class="fas fa-sticky-note"></i></button>
                                     <button onclick="window.appHandlers.editDigestById('${d.id}')" class="text-slate-500 hover:text-blue-600 transition bg-white border border-slate-300 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Edit Digest"><i class="fas fa-edit"></i></button>
+                                    <button onclick="window.appHandlers.printDigestBriefById('${d.id}')" class="text-slate-500 hover:text-indigo-700 transition bg-white border border-slate-300 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Print Case Brief: Title, Brief Facts, Doctrine, Supreme Court Application"><i class="fas fa-print"></i></button>
                                     <button onclick="window.appHandlers.viewDigestPdfById('${d.id}')" class="text-slate-500 hover:text-blue-700 transition bg-white border border-slate-300 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="View PDF"><i class="fas fa-eye"></i></button>
                                     <button onclick="window.appHandlers.downloadDigestPdfById('${d.id}')" class="text-slate-500 hover:text-red-700 transition bg-white border border-slate-300 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Download PDF"><i class="fas fa-file-pdf"></i></button>
                                     <button onclick="window.appHandlers.deleteDigest('${d.id}')" class="text-slate-500 hover:text-red-600 transition bg-white border border-slate-300 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Delete"><i class="fas fa-trash"></i></button>
