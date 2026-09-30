@@ -136,6 +136,15 @@
   .subject-master-reviewer .reviewer-source { background: #ffffff; border: 1px solid #e2e8f0; border-radius: .65rem; padding: .85rem 1rem; margin: .4rem 0 .8rem; }
   .subject-master-reviewer .reviewer-callout { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: .65rem; padding: .85rem 1rem; margin: .75rem 0 1rem; }
   .subject-master-reviewer .reviewer-empty { color: #94a3b8; font-style: italic; }
+  .subject-master-reviewer .rev-provision { border: 1px solid #e2e8f0; border-radius: .8rem; padding: 1rem; background: #fff; margin: 1rem 0; }
+  .subject-master-reviewer .rev-subhead { margin-top: .85rem; padding-top: .65rem; border-top: 1px dashed #cbd5e1; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: #475569; }
+  .subject-master-reviewer .rev-case { margin: .55rem 0; padding: .75rem .85rem; border-left: 4px solid #6366f1; background: #f8fafc; border-radius: 0 .6rem .6rem 0; }
+  .subject-master-reviewer .rev-case-head { display: flex; gap: .6rem; justify-content: space-between; align-items: flex-start; }
+  .subject-master-reviewer .rev-case-head h4 { margin: 0; }
+  .subject-master-reviewer .rev-link-badge { display: inline-flex; flex-shrink: 0; padding: .15rem .45rem; border-radius: 999px; font-size: .65rem; font-weight: 800; background: #e2e8f0; color: #475569; }
+  .subject-master-reviewer .rev-link-badge.rev-link-strong { background: #dcfce7; color: #166534; }
+  .subject-master-reviewer .rev-match-reason { color: #475569; font-size: .8rem; }
+  .subject-master-reviewer .rev-derived, .subject-master-reviewer .rev-guidance { color: #64748b; font-size: .85rem; }
 
   /* V2.5 Responsive Workspace */
   :root {
@@ -11149,68 +11158,341 @@ sendBarExamMessage: async () => {
                 });
             },
 
-           generateMasterReviewer: (subjectId) => {
+           generateMasterReviewer: async (subjectId) => {
             const notebook = views.subject_notebook;
-            if (!notebook || notebook.subjectId !== subjectId) { alert('Open the subject notebook before generating its reviewer.'); return; }
-            const allNotes = notebook.notesData.filter(n => (n.sectionId || 'class_notes') !== 'master_outline');
+            if (!notebook || notebook.subjectId !== subjectId) {
+                alert('Open the subject notebook before generating its reviewer.');
+                return;
+            }
+
+            const allNotes = (notebook.notesData || []).filter(n => (n.sectionId || 'class_notes') !== 'master_outline');
             const codalNotes = allNotes.filter(n => (n.sectionId || 'class_notes') === 'codal_provisions');
             const classNotes = allNotes.filter(n => (n.sectionId || 'class_notes') === 'class_notes');
-            const digests = notebook.linkedDigests();
-            const doctrines = notebook.linkedDoctrines();
-            if (!allNotes.length && !digests.length && !doctrines.length) { alert('Add class notes, codal provisions, or linked cases first before compiling the Master Reviewer.'); return; }
-            const articleNo = (text) => { const m = String(text || '').match(/(?:art\.?|article)\s*\.?(\d+)/i); return m ? m[1] : null; };
-            const tokensOf = (text) => new Set(MaterialUtils.tokenize(String(text || '').slice(0, 800)));
-            // I. CODAL PROVISIONS (prefer codal notes; fall back to doctrine matrix entries)
-            const provisions = codalNotes.length
-            ? codalNotes.map(n => ({ title: n.title || 'Untitled Provision', html: n.content || '' }))
-            : doctrines.map(d => ({ title: `${d.article || d.topic || 'General'}${d.caseTitle ? ' — ' + d.caseTitle : ''}`, html: `<p>${Security.escapeHTML(d.doctrine || '')}</p>${d.application ? `<p><em>Application:</em> ${Security.escapeHTML(d.application)}</p>` : ''}` }));
-            const provisionsHtml = provisions.map(prov => {
-            const provNo = articleNo(prov.title);
-            const provTokens = tokensOf(prov.title + ' ' + Utils.htmlToText(prov.html));
-            const applicable = classNotes.filter(note => {
-            const noteText = (note.title || '') + ' ' + Utils.htmlToText(note.content || '');
-            if (provNo && articleNo(noteText) === provNo) return true;
-            const noteTokens = tokensOf(noteText);
-            let overlap = 0;
-            provTokens.forEach(t => { if (noteTokens.has(t)) overlap++; });
-            return overlap >= 3;
-            }).slice(0, 3);
-            const notesHtml = applicable.map(note => `<div class="rev-note"><h4>Class Note — ${Security.escapeHTML(note.title || 'Untitled')}</h4>${note.content || ''}</div>`).join('');
-            return `<div class="rev-block"><h3>${Security.escapeHTML(prov.title)}</h3>${prov.html}${notesHtml}</div>`;
+            const caseAnalysisNotes = allNotes.filter(n => (n.sectionId || 'class_notes') === 'case_digests');
+            const digests = (notebook.linkedDigests ? notebook.linkedDigests() : []).map(d => DigestUtils.normalize(d));
+            const doctrines = notebook.linkedDoctrines ? notebook.linkedDoctrines() : [];
+
+            if (!allNotes.length && !digests.length && !doctrines.length) {
+                alert('Add class notes, codal provisions, or linked cases first before compiling the Master Reviewer.');
+                return;
+            }
+
+            const esc = Security.escapeHTML;
+            const plain = value => Utils.htmlToText(String(value || '')).replace(/\s+/g, ' ').trim();
+            const canonical = value => String(value || '')
+                .toLowerCase()
+                .normalize('NFKD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9§]+/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            // Legal-reference parser. This makes correlations stronger than generic keyword overlap.
+            const legalRefs = value => {
+                const source = String(value || '');
+                const refs = new Set();
+                const add = (kind, number, extra = '') => {
+                    if (!number) return;
+                    refs.add(`${kind}:${String(number).replace(/\s+/g, '').toLowerCase()}${extra ? ':' + String(extra).replace(/\s+/g, '').toLowerCase() : ''}`);
+                };
+
+                [...source.matchAll(/\b(?:article|art\.)\s*(\d+[a-z-]*)\b/gi)].forEach(m => add('art', m[1]));
+                [...source.matchAll(/\b(?:section|sec\.)\s*(\d+[a-z-]*)\b/gi)].forEach(m => add('sec', m[1]));
+                [...source.matchAll(/\brule\s*(\d+[a-z-]*)(?:\s*,?\s*(?:section|sec\.)\s*(\d+[a-z-]*))?/gi)].forEach(m => add('rule', m[1], m[2] || ''));
+                [...source.matchAll(/\b(?:r\.?a\.?|republic\s+act)\s*(?:no\.?\s*)?(\d+)\b/gi)].forEach(m => add('ra', m[1]));
+                [...source.matchAll(/\b(?:b\.?p\.?|batas\s+pambansa)\s*(?:blg\.?\s*)?(\d+)\b/gi)].forEach(m => add('bp', m[1]));
+                [...source.matchAll(/\b(?:a\.?m\.?|administrative\s+matter)\s*(?:no\.?\s*)?([\d-]+)\b/gi)].forEach(m => add('am', m[1]));
+                return refs;
+            };
+
+            const STOP = new Set([
+                'the','and','or','of','to','in','a','an','is','are','was','were','be','being','been','for','on','at','by','with','from','that','this','these','those','as','if','then','than','into','under','over','such','any','all','may','shall','must','can','could','would','should','not','no','yes','case','law','legal','article','art','section','sec','rule','court','supreme','philippines','philippine','provision','provisions'
+            ]);
+
+            const tokensOf = value => {
+                const raw = MaterialUtils.tokenize(String(value || '').slice(0, 14000));
+                return new Set(raw.map(canonical).filter(t => t && t.length > 2 && !STOP.has(t) && !/^\d+$/.test(t)));
+            };
+
+            const overlapCount = (a, b) => {
+                let count = 0;
+                a.forEach(token => { if (b.has(token)) count++; });
+                return count;
+            };
+
+            const intersectRefs = (a, b) => {
+                const matches = [];
+                a.forEach(ref => { if (b.has(ref)) matches.push(ref); });
+                return matches;
+            };
+
+            const doctrineForCase = digest => {
+                const caseKey = canonical(digest.title || '');
+                const citationKey = canonical(digest.citation || digest.grNo || '');
+                return doctrines.find(doc => {
+                    const sameTitle = caseKey && canonical(doc.caseTitle || '') === caseKey;
+                    const sameCitation = citationKey && canonical(doc.citation || '') === citationKey;
+                    const sourceIds = Array.isArray(doc.sourceDigestIds) ? doc.sourceDigestIds : [];
+                    const sameSource = digest.id && (doc.sourceDigestId === digest.id || sourceIds.includes(digest.id));
+                    return sameTitle || sameCitation || sameSource;
+                }) || null;
+            };
+
+            const digestCorpus = digest => [
+                digest.title, digest.citation, digest.topic, digest.codalProvision,
+                digest.doctrine, digest.generalRule, digest.elementsRequisites,
+                digest.exceptions, digest.exceptionsToExceptions, digest.issue,
+                digest.ruling, digest.ratioDecidendi, digest.supremeCourtApplication,
+                digest.conceptualExplanation, digest.recitationSummary, digest.gist,
+                digest.personalNotes
+            ].filter(Boolean).join(' ');
+
+            const noteCorpus = note => `${note.title || ''} ${plain(note.content || '')}`;
+
+            // Build provision units from Codal Notes first. If none exist, derive units
+            // from case/doctrine legal references so the reviewer still groups authorities.
+            let provisions = codalNotes.map(note => ({
+                id: `note:${note.id}`,
+                title: note.title || 'Untitled Provision',
+                html: note.content || '',
+                text: noteCorpus(note),
+                sourceNoteId: note.id,
+                derived: false
+            }));
+
+            if (!provisions.length) {
+                const inferred = new Map();
+                const addInferred = (label, text, source = '') => {
+                    const cleanLabel = String(label || '').trim();
+                    if (!cleanLabel || /^general$/i.test(cleanLabel)) return;
+                    const key = canonical(cleanLabel);
+                    if (!key) return;
+                    if (!inferred.has(key)) inferred.set(key, {
+                        id: `derived:${key}`,
+                        title: cleanLabel,
+                        html: text ? `<p>${esc(text)}</p>` : '',
+                        text: `${cleanLabel} ${text || ''}`,
+                        source,
+                        derived: true
+                    });
+                };
+
+                digests.forEach(d => addInferred(d.codalProvision || d.topic, d.generalRule || d.doctrine || '', d.title || 'Case Digest'));
+                doctrines.forEach(d => addInferred(d.article || d.topic, d.generalRule || d.doctrine || d.definition || '', d.caseTitle || 'Doctrine Matrix'));
+                provisions = [...inferred.values()];
+            }
+
+            // Last-resort topic bucket keeps the Master Reviewer useful even when the
+            // user has notes/cases but has not yet encoded a formal codal page.
+            if (!provisions.length) {
+                provisions = [{
+                    id: 'general:subject',
+                    title: 'General Subject Principles',
+                    html: '<p class="reviewer-empty">No formal codal provision has been encoded yet. The authorities below are grouped from your current notes and case records.</p>',
+                    text: `${notebook.subjectName || ''} ${allNotes.map(noteCorpus).join(' ')}`,
+                    derived: true
+                }];
+            }
+
+            const scoreNoteToProvision = (note, provision) => {
+                const noteText = noteCorpus(note);
+                const noteRefs = legalRefs(noteText);
+                const provRefs = legalRefs(provision.text);
+                const refHits = intersectRefs(noteRefs, provRefs).length;
+                const noteTokens = tokensOf(noteText);
+                const provTokens = tokensOf(provision.text);
+                const overlap = overlapCount(noteTokens, provTokens);
+                let score = refHits * 20 + overlap;
+
+                const pTitle = canonical(provision.title);
+                const nText = canonical(noteText);
+                if (pTitle && pTitle.length > 5 && nText.includes(pTitle)) score += 8;
+                return { score, refHits, overlap };
+            };
+
+            const scoreCaseToProvision = (digest, provision) => {
+                const doctrine = doctrineForCase(digest);
+                const caseText = `${digestCorpus(digest)} ${doctrine ? [doctrine.article, doctrine.topic, doctrine.doctrine, doctrine.definition, doctrine.generalRule, doctrine.requisites, doctrine.exceptions, doctrine.application].filter(Boolean).join(' ') : ''}`;
+                const caseRefs = legalRefs(caseText);
+                const provRefs = legalRefs(provision.text);
+                const sharedRefs = intersectRefs(caseRefs, provRefs);
+                const caseTokens = tokensOf(caseText);
+                const provTokens = tokensOf(provision.text);
+                const overlap = overlapCount(caseTokens, provTokens);
+
+                let score = sharedRefs.length * 30;
+                score += Math.min(overlap, 12) * 1.5;
+
+                const provCanonical = canonical(provision.title);
+                const topicCanonical = canonical(digest.topic || '');
+                const codalCanonical = canonical(digest.codalProvision || '');
+                const doctrineArticle = canonical(doctrine?.article || doctrine?.topic || '');
+                const caseTitle = canonical(digest.title || '');
+                const provisionTextCanonical = canonical(provision.text);
+
+                if (topicCanonical && (provCanonical.includes(topicCanonical) || topicCanonical.includes(provCanonical))) score += 14;
+                if (codalCanonical && (provCanonical.includes(codalCanonical) || codalCanonical.includes(provCanonical))) score += 18;
+                if (doctrineArticle && (provCanonical.includes(doctrineArticle) || doctrineArticle.includes(provCanonical))) score += 18;
+                if (caseTitle && provisionTextCanonical.includes(caseTitle)) score += 22;
+
+                return { score, sharedRefs, overlap, doctrine };
+            };
+
+            const caseAssignments = new Map();
+            provisions.forEach(provision => {
+                const matches = digests
+                    .map(digest => ({ digest, ...scoreCaseToProvision(digest, provision) }))
+                    .filter(match => match.score >= 8 || match.sharedRefs.length > 0)
+                    .sort((a, b) => b.score - a.score || (a.digest.title || '').localeCompare(b.digest.title || ''));
+
+                matches.forEach(match => {
+                    const previous = caseAssignments.get(match.digest.id);
+                    if (!previous || match.score > previous.score) caseAssignments.set(match.digest.id, { provisionId: provision.id, score: match.score });
+                });
+                provision.caseMatches = matches;
+            });
+
+            // If one case weakly matches many provisions, keep it only in its strongest
+            // provision unless another provision has an explicit legal-reference match.
+            provisions.forEach(provision => {
+                provision.caseMatches = (provision.caseMatches || []).filter(match => {
+                    const best = caseAssignments.get(match.digest.id);
+                    return match.sharedRefs.length > 0 || (best && best.provisionId === provision.id);
+                }).slice(0, 8);
+            });
+
+            const relationBadge = match => {
+                if (match.sharedRefs.length) return '<span class="rev-link-badge rev-link-strong">Direct provision match</span>';
+                if (match.score >= 25) return '<span class="rev-link-badge rev-link-strong">Strong topic match</span>';
+                return '<span class="rev-link-badge">Related authority</span>';
+            };
+
+            const caseHtml = match => {
+                const d = match.digest;
+                const doctrineRecord = match.doctrine || doctrineForCase(d);
+                const doctrine = d.doctrine || doctrineRecord?.doctrine || doctrineRecord?.definition || '—';
+                const ratio = d.ratioDecidendi || d.supremeCourtApplication || d.ruling || '—';
+                const pitch = d.recitationSummary || d.gist || '—';
+                const refs = match.sharedRefs.map(ref => ref.replace(/^art:/, 'Art. ').replace(/^sec:/, 'Sec. ').replace(/^rule:/, 'Rule ').replace(/^ra:/, 'R.A. ').replace(/^bp:/, 'B.P. ').replace(/^am:/, 'A.M. ')).join(', ');
+                return `<div class="rev-case">
+                    <div class="rev-case-head"><h4>${esc(d.title || 'Untitled Case')}${d.citation ? ` <span class="rev-cite">(${esc(d.citation)})</span>` : ''}</h4>${relationBadge(match)}</div>
+                    ${refs ? `<p class="rev-match-reason"><b>Matched legal reference:</b> ${esc(refs)}</p>` : ''}
+                    <p><b>Recitation Pitch:</b> ${esc(pitch)}</p>
+                    <p><b>Issue:</b> ${esc(d.issue || '—')}</p>
+                    <p><b>Doctrine:</b> ${esc(doctrine)}</p>
+                    <p><b>Ratio / Application:</b> ${esc(ratio)}</p>
+                </div>`;
+            };
+
+            const provisionsHtml = provisions.map((provision, index) => {
+                const relatedNotes = classNotes
+                    .map(note => ({ note, ...scoreNoteToProvision(note, provision) }))
+                    .filter(match => match.score >= 4 || match.refHits > 0)
+                    .sort((a, b) => b.score - a.score)
+                    .slice(0, 5);
+
+                const relatedCaseNotes = caseAnalysisNotes
+                    .map(note => ({ note, ...scoreNoteToProvision(note, provision) }))
+                    .filter(match => match.score >= 4 || match.refHits > 0)
+                    .sort((a, b) => b.score - a.score)
+                    .slice(0, 3);
+
+                const notesHtml = [...relatedNotes, ...relatedCaseNotes]
+                    .map(({ note }) => `<div class="rev-note"><h4>${(note.sectionId || '') === 'case_digests' ? 'Case Analysis Note' : 'Class Note'} — ${esc(note.title || 'Untitled')}</h4>${note.content || ''}</div>`)
+                    .join('');
+
+                const cases = provision.caseMatches || [];
+                const casesBlock = cases.length
+                    ? `<div class="rev-related-cases"><h4 class="rev-subhead">Cases applying / explaining this provision</h4>${cases.map(caseHtml).join('')}</div>`
+                    : '<p class="reviewer-empty">No linked case in the notebook could be confidently correlated to this provision yet.</p>';
+
+                return `<section class="rev-block rev-provision" data-provision-index="${index + 1}">
+                    <h3>${esc(provision.title)}</h3>
+                    ${provision.derived ? '<p class="rev-derived"><i>Derived grouping from your Case Digest / Doctrine Matrix because no matching Codal Note was available.</i></p>' : ''}
+                    <div class="rev-provision-body">${provision.html || '<p class="reviewer-empty">No provision discussion saved yet.</p>'}</div>
+                    ${notesHtml ? `<div class="rev-related-notes"><h4 class="rev-subhead">Class discussion / notebook synthesis</h4>${notesHtml}</div>` : ''}
+                    ${casesBlock}
+                </section>`;
             }).join('');
-            // II. CASES (Pitch, Issues, Ratio, Doctrine)
-            const casesHtml = digests.map(d => {
-            const doctrineMatch = doctrines.find(d2 => (d2.caseTitle || '').toLowerCase() === (d.title || '').toLowerCase());
-            return `<div class="rev-block"><h3>${Security.escapeHTML(d.title || 'Untitled Case')}${d.citation ? ` <span class="rev-cite">(${Security.escapeHTML(d.citation)})</span>` : ''}</h3>
-            <p><b>PITCH:</b> ${Security.escapeHTML(d.gist || '—')}</p>
-            <p><b>ISSUE/S:</b> ${Security.escapeHTML(d.issue || '—')}</p>
-            <p><b>RATIO:</b> ${Security.escapeHTML(d.ruling || '—')}</p>
-            <p><b>DOCTRINE:</b> ${Security.escapeHTML(doctrineMatch ? doctrineMatch.doctrine : '—')}</p></div>`;
-            }).join('');
+
+            const assignedCaseIds = new Set();
+            provisions.forEach(p => (p.caseMatches || []).forEach(m => assignedCaseIds.add(m.digest.id)));
+            const uncorrelated = digests.filter(d => !assignedCaseIds.has(d.id));
+
+            const uncorrelatedHtml = uncorrelated.length
+                ? `<h2 class="rev-section">II. Cases Needing Provision Tagging</h2>
+                   <p class="rev-guidance">These cases remain in the reviewer so nothing is lost. Add a Topic / Article or Codal Provision to the digest, or mention the case in the relevant Codal Note, to strengthen the correlation on the next regeneration.</p>
+                   ${uncorrelated.map(d => {
+                       const doctrineRecord = doctrineForCase(d);
+                       return `<div class="rev-block"><h3>${esc(d.title || 'Untitled Case')}${d.citation ? ` <span class="rev-cite">(${esc(d.citation)})</span>` : ''}</h3>
+                       <p><b>Topic:</b> ${esc(d.topic || d.codalProvision || doctrineRecord?.article || doctrineRecord?.topic || 'Not tagged')}</p>
+                       <p><b>Doctrine:</b> ${esc(d.doctrine || doctrineRecord?.doctrine || doctrineRecord?.definition || '—')}</p>
+                       <p><b>Ratio / Application:</b> ${esc(d.ratioDecidendi || d.supremeCourtApplication || d.ruling || '—')}</p></div>`;
+                   }).join('')}`
+                : '';
+
+            const coverage = `${provisions.length} provision/topic group${provisions.length === 1 ? '' : 's'} • ${digests.length} linked case${digests.length === 1 ? '' : 's'} • ${classNotes.length} class note${classNotes.length === 1 ? '' : 's'}`;
+            const generatedDate = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+
             const docHtml = `<div class="reviewer-doc">
-            <h1 class="reviewer-title">${Security.escapeHTML(notebook.subjectName || 'Subject')}</h1>
-            <h2 class="rev-section">I. Codal Provisions — Discussion & Applicable Class Notes</h2>
-            ${provisionsHtml || '<p>No codal provisions recorded yet.</p>'}
-            <h2 class="rev-section">II. Cases — Pitch, Issues, Ratio & Doctrine</h2>
-            ${casesHtml || '<p>No cases linked yet.</p>'}
+                <h1 class="reviewer-title">${esc(notebook.subjectName || 'Subject')} — Subject Master Reviewer</h1>
+                <div class="reviewer-meta">
+                    <p><b>Generated from:</b> Subject Notebook + linked Case Digests + Doctrine Matrix</p>
+                    <p><b>Coverage:</b> ${esc(coverage)}</p>
+                    <p><b>Updated:</b> ${esc(generatedDate)}</p>
+                    <p><b>Correlation rule:</b> Exact Article/Section/Rule/Statute references first, then digest topic/codal tags, doctrine links, case mentions, and meaningful keyword overlap.</p>
+                </div>
+                <div class="reviewer-callout"><b>How to study this reviewer:</b> Read each provision first, then the class discussion, then the cases immediately under that provision. Focus on how each case explains, limits, applies, or creates an exception to the governing rule.</div>
+                <h2 class="rev-section">I. Provisions, Class Notes & Correlated Jurisprudence</h2>
+                ${provisionsHtml || '<p>No provisions or topics available yet.</p>'}
+                ${uncorrelatedHtml}
             </div>`;
-            // Save a copy into 10 — Subject Master Reviewer for editing
-            AppDB.add('notes', {
-            semesterId: AppState.activeSemesterId || null,
-            subjectId,
-            sectionId: 'master_outline',
-            noteType: 'master_reviewer_generated',
-            title: `${notebook.subjectName || 'Subject'} — Subject Master Reviewer`,
-            content: `<div class="note-template-block subject-master-reviewer">${docHtml}</div>`,
-            generated: true,
-            created: serverTimestamp(),
-            updated: serverTimestamp()
-            }).then(() => {
-            views.subject_notebook.activePanel = 'notes';
-            views.subject_notebook.renderSidebar();
-            }).catch(e => console.error(e));
-            // Open the A4-landscape, two-column print preview
-            window.appHandlers.printMasterReviewer(docHtml);
+
+            const wrappedContent = `<div class="note-template-block subject-master-reviewer">${docHtml}</div>`;
+            const title = `${notebook.subjectName || 'Subject'} — Subject Master Reviewer`;
+
+            try {
+                // Keep ONE generated Master Reviewer per subject. Regeneration replaces only
+                // the previous auto-generated reviewer; manually-created reviewer pages remain untouched.
+                const existing = (notebook.notesData || []).find(note =>
+                    (note.sectionId || '') === 'master_outline' &&
+                    note.generated === true &&
+                    (note.noteType === 'master_reviewer_generated' || note.generationKey === 'subject_master_reviewer_v2')
+                );
+
+                if (existing) {
+                    await AppDB.update('notes', existing.id, {
+                        title,
+                        content: wrappedContent,
+                        noteType: 'master_reviewer_generated',
+                        generationKey: 'subject_master_reviewer_v2',
+                        generated: true,
+                        generatedAt: serverTimestamp(),
+                        updated: serverTimestamp()
+                    });
+                } else {
+                    await AppDB.add('notes', {
+                        semesterId: AppState.activeSemesterId || null,
+                        subjectId,
+                        sectionId: 'master_outline',
+                        noteType: 'master_reviewer_generated',
+                        generationKey: 'subject_master_reviewer_v2',
+                        title,
+                        content: wrappedContent,
+                        generated: true,
+                        generatedAt: serverTimestamp(),
+                        created: serverTimestamp(),
+                        updated: serverTimestamp()
+                    });
+                }
+
+                views.subject_notebook.activePanel = 'notes';
+                views.subject_notebook.renderSidebar();
+                window.appHandlers.printMasterReviewer(docHtml);
+            } catch (error) {
+                console.error('Master Reviewer generation failed:', error);
+                alert(`Could not save the Master Reviewer: ${error.message || error}`);
+            }
             },
             printMasterReviewer: (docHtml) => {
             const printWindow = window.open('', '', 'width=1200,height=800');
@@ -11229,6 +11511,16 @@ sendBarExamMessage: async () => {
             .rev-note { margin: 3px 0 0; padding: 3px 4px; background: #f8fafc; border-left: 2px solid #94a3b8; }
             .rev-note h4 { font-size: 9.5px; font-weight: 700; margin: 0 0 2px; }
             .rev-note p { font-size: 9px; margin: 0; }
+            .reviewer-meta, .reviewer-callout { column-span: all; border: 1px solid #cbd5e1; padding: 5px 6px; margin: 0 0 6px; background: #f8fafc; }
+            .reviewer-callout { background: #eff6ff; border-color: #bfdbfe; }
+            .rev-provision { break-inside: avoid; border: 1px solid #e2e8f0; border-radius: 4px; padding: 5px; margin-bottom: 7px; }
+            .rev-subhead { font-size: 9px; text-transform: uppercase; border-top: 1px dashed #cbd5e1; padding-top: 4px; margin: 5px 0 2px; }
+            .rev-case { break-inside: avoid; border-left: 2px solid #6366f1; background: #f8fafc; padding: 4px 5px; margin: 4px 0; }
+            .rev-case-head { display: flex; justify-content: space-between; gap: 4px; }
+            .rev-case-head h4 { margin: 0; font-size: 9.5px; }
+            .rev-link-badge { display: inline-block; white-space: nowrap; font-size: 7px; font-family: Arial, sans-serif; background: #e2e8f0; padding: 1px 3px; border-radius: 8px; }
+            .rev-link-strong { background: #dcfce7; }
+            .rev-match-reason, .rev-derived, .rev-guidance { font-size: 8px; color: #64748b; }
             </style></head><body>${docHtml}</body></html>`);
             printWindow.document.close();
             setTimeout(() => printWindow.print(), 600);
