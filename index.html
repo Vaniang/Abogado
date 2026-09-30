@@ -8844,182 +8844,257 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             },
             
             printContent: (title, htmlContent) => {
-    const printWindow = window.open('', '', 'height=600,width=800');
+    const safeTitle = Security.escapeHTML(String(title || 'Lex Note'));
+    const printWindow = window.open('', '', 'height=850,width=1000');
+    if (!printWindow) {
+        alert('The print window was blocked. Please allow pop-ups for Lex and try again.');
+        return;
+    }
+
+    // Build a temporary DOM copy so editor/pasted layout rules cannot break A4 printing.
+    const holder = document.createElement('div');
+    holder.innerHTML = window.DOMPurify
+        ? DOMPurify.sanitize(String(htmlContent || ''), { USE_PROFILES: { html: true } })
+        : String(htmlContent || '');
+
+    holder.querySelectorAll('[contenteditable]').forEach(el => el.removeAttribute('contenteditable'));
+    holder.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+
+    // Remove only layout properties that commonly cause clipped/overlapping printed notes.
+    // Keep semantic/text styling such as bold, italics, underline, colors, and alignment.
+    const dangerousStyleProps = [
+        'position','top','right','bottom','left','transform','translate','scale','rotate',
+        'float','clear','overflow','overflow-x','overflow-y','height','min-height','max-height',
+        'width','min-width','max-width','column-count','columns','column-width','column-gap',
+        'break-before','break-after','break-inside','page-break-before','page-break-after','page-break-inside'
+    ];
+    holder.querySelectorAll('*').forEach(el => {
+        if (!el.style) return;
+        dangerousStyleProps.forEach(prop => el.style.removeProperty(prop));
+    });
+
+    const cleanedHtml = holder.innerHTML;
 
     printWindow.document.write(`
         <!DOCTYPE html>
         <html>
         <head>
             <meta charset="UTF-8">
-            <title>${title}</title>
-
-            <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&display=swap" rel="stylesheet">
-
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>${safeTitle}</title>
+            <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&display=swap" rel="stylesheet">
             <style>
-                @page {
-                    size: A4;
-
-                    /*
-                     * IMPORTANT:
-                     * The larger top margin reserves space
-                     * for the repeating fixed header.
-                     */
-                    margin: 24mm 14mm 16mm 14mm;
-                }
-
-                * {
-                    box-sizing: border-box;
-                }
-
-                html,
+                @page { size: A4 portrait; margin: 20mm 15mm 17mm; }
+                * { box-sizing: border-box; }
+                html, body { margin: 0; padding: 0; background: #fff; }
                 body {
-                    margin: 0 !important;
-                    padding: 0 !important;
+                    font-family: 'Merriweather', Georgia, serif;
+                    font-size: 10.5pt;
+                    line-height: 1.58;
+                    color: #111827;
+                    overflow: visible !important;
                 }
-
-                body {
-                    font-family: 'Merriweather', serif;
-                    font-size: 11pt;
-                    line-height: 1.65;
-                    color: #1e293b;
-                }
-
-                /*
-                 * Repeated header.
-                 *
-                 * The header is moved upward INTO the
-                 * @page top-margin area instead of
-                 * sitting on top of the document text.
-                 */
                 .lex-print-header {
-                    position: fixed;
-
-                    top: -15mm;
-                    left: 0;
-                    right: 0;
-
-                    height: 8mm;
-
-                    display: flex;
-                    align-items: flex-end;
-                    justify-content: space-between;
-
-                    padding-bottom: 2.5mm;
-
+                    margin: 0 0 8mm;
+                    padding-bottom: 3mm;
                     border-bottom: 1px solid #cbd5e1;
-
-                    font-family: 'Inter', sans-serif;
+                    font-family: 'Inter', Arial, sans-serif;
                     font-size: 7.5pt;
-                    font-weight: 500;
-                    letter-spacing: 0.08em;
+                    font-weight: 600;
+                    letter-spacing: .06em;
                     text-transform: uppercase;
-                    color: #1e3a8a;
+                    color: #475569;
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 10mm;
                 }
-
+                .lex-note-title {
+                    font-family: 'Merriweather', Georgia, serif;
+                    font-size: 18pt;
+                    line-height: 1.25;
+                    margin: 0 0 7mm;
+                    color: #0f172a;
+                    overflow-wrap: anywhere;
+                }
+                .lex-print-content,
+                .lex-print-content * {
+                    max-width: 100%;
+                }
                 .lex-print-content {
                     width: 100%;
                     margin: 0;
                     padding: 0;
+                    overflow: visible !important;
                 }
-
-                /*
-                 * Prevent awkward page splitting.
-                 */
-                h1,
-                h2,
-                h3,
-                h4 {
-                    break-after: avoid-page;
-                    page-break-after: avoid;
+                .lex-print-content div,
+                .lex-print-content section,
+                .lex-print-content article,
+                .lex-print-content main {
+                    position: static !important;
+                    transform: none !important;
+                    float: none !important;
+                    overflow: visible !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    max-height: none !important;
+                    columns: auto !important;
+                    column-count: auto !important;
                 }
-
-                p,
-                li,
-                blockquote {
-                    orphans: 3;
-                    widows: 3;
-                }
-
-                /* Exported legal body text is justified. Headings/labels remain left aligned. */
-                .lex-print-content p,
-                .lex-print-content li,
-                .lex-print-content blockquote,
-                .lex-print-content td {
-                    text-align: justify !important;
-                    text-justify: inter-word;
-                }
-
                 .lex-print-content h1,
                 .lex-print-content h2,
                 .lex-print-content h3,
                 .lex-print-content h4,
                 .lex-print-content h5,
-                .lex-print-content h6,
-                .lex-print-content th {
+                .lex-print-content h6 {
+                    font-family: 'Merriweather', Georgia, serif;
                     text-align: left !important;
-                }
-
-                table {
-                    width: 100%;
-                    border-collapse: collapse;
-                }
-
-                thead {
-                    display: table-header-group;
-                }
-
-                tfoot {
-                    display: table-footer-group;
-                }
-
-                tr,
-                img,
-                blockquote {
+                    line-height: 1.3;
+                    margin: 5mm 0 2.5mm;
+                    break-after: avoid-page;
+                    page-break-after: avoid;
                     break-inside: avoid;
                     page-break-inside: avoid;
                 }
-
-                img,
-                svg {
-                    max-width: 100%;
+                .lex-print-content h1 { font-size: 16pt; }
+                .lex-print-content h2 { font-size: 14pt; }
+                .lex-print-content h3 { font-size: 12pt; }
+                .lex-print-content h4,
+                .lex-print-content h5,
+                .lex-print-content h6 { font-size: 10.5pt; }
+                .lex-print-content p {
+                    margin: 0 0 3.2mm;
+                    orphans: 3;
+                    widows: 3;
+                    text-align: justify;
+                    text-justify: inter-word;
+                    overflow-wrap: anywhere;
                 }
+                .lex-print-content ul,
+                .lex-print-content ol {
+                    margin: 2mm 0 3.5mm;
+                    padding-left: 7mm;
+                }
+                .lex-print-content li {
+                    margin: 0 0 1.6mm;
+                    orphans: 2;
+                    widows: 2;
+                    overflow-wrap: anywhere;
+                }
+                .lex-print-content blockquote {
+                    margin: 3mm 0;
+                    padding: 2.5mm 3.5mm;
+                    border-left: 2.5px solid #94a3b8;
+                    background: #f8fafc;
+                    break-inside: auto;
+                    page-break-inside: auto;
+                }
+                .lex-print-content pre,
+                .lex-print-content code {
+                    white-space: pre-wrap !important;
+                    overflow-wrap: anywhere !important;
+                    word-break: break-word !important;
+                }
+                .lex-print-content table {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    border-collapse: collapse !important;
+                    table-layout: auto !important;
+                    margin: 3.5mm 0 5mm;
+                    break-inside: auto;
+                    page-break-inside: auto;
+                }
+                .lex-print-content thead { display: table-header-group; }
+                .lex-print-content tfoot { display: table-footer-group; }
+                .lex-print-content tr {
+                    break-inside: auto;
+                    page-break-inside: auto;
+                }
+                .lex-print-content th,
+                .lex-print-content td {
+                    border: 1px solid #cbd5e1;
+                    padding: 2.2mm 2.5mm;
+                    vertical-align: top;
+                    overflow-wrap: anywhere;
+                    word-break: normal;
+                    height: auto !important;
+                }
+                .lex-print-content th {
+                    background: #f1f5f9;
+                    font-family: 'Inter', Arial, sans-serif;
+                    font-weight: 700;
+                    text-align: left !important;
+                }
+                .lex-print-content td {
+                    text-align: justify;
+                    text-justify: inter-word;
+                }
+                .lex-print-content img,
+                .lex-print-content svg,
+                .lex-print-content canvas {
+                    display: block;
+                    max-width: 100% !important;
+                    width: auto !important;
+                    height: auto !important;
+                    max-height: 235mm !important;
+                    object-fit: contain;
+                    margin: 3mm auto;
+                    break-inside: avoid;
+                    page-break-inside: avoid;
+                }
+                .lex-print-content a {
+                    color: inherit;
+                    text-decoration: underline;
+                    overflow-wrap: anywhere;
+                }
+                .lex-print-content hr {
+                    border: 0;
+                    border-top: 1px solid #cbd5e1;
+                    margin: 5mm 0;
+                }
+                /* Never print editor-only UI. */
+                .lex-print-content button,
+                .lex-print-content input,
+                .lex-print-content select,
+                .lex-print-content textarea,
+                .lex-print-content .no-print,
+                .lex-print-content [data-editor-only="true"] { display: none !important; }
 
                 @media print {
-                    body {
-                        -webkit-print-color-adjust: exact;
-                        print-color-adjust: exact;
-                    }
+                    html, body { width: auto !important; height: auto !important; overflow: visible !important; }
+                    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                 }
             </style>
         </head>
-
         <body>
-
             <div class="lex-print-header">
-                <span>${title}</span>
+                <span>${safeTitle}</span>
                 <span>Lex — Law School Companion</span>
             </div>
-
-            <main class="lex-print-content">
-                ${htmlContent}
-            </main>
-
+            <h1 class="lex-note-title">${safeTitle}</h1>
+            <main class="lex-print-content">${cleanedHtml}</main>
         </body>
         </html>
     `);
-
     printWindow.document.close();
 
-    /*
-     * Wait for fonts/content before opening
-     * the browser print dialog.
-     */
-    printWindow.onload = () => {
+    const runPrint = async () => {
+        try {
+            if (printWindow.document.fonts?.ready) await printWindow.document.fonts.ready;
+            const images = [...printWindow.document.images];
+            await Promise.all(images.map(img => img.complete ? Promise.resolve() : new Promise(resolve => {
+                img.addEventListener('load', resolve, { once: true });
+                img.addEventListener('error', resolve, { once: true });
+                setTimeout(resolve, 2500);
+            })));
+        } catch (_) {}
         setTimeout(() => {
             printWindow.focus();
             printWindow.print();
-        }, 300);
+        }, 180);
     };
+
+    if (printWindow.document.readyState === 'complete') runPrint();
+    else printWindow.addEventListener('load', runPrint, { once: true });
 },
             downloadText: (filename, textContent) => { const cleanText = typeof textContent === 'string' ? textContent.replace(/\\n/g, '\n') : textContent; const element = document.createElement('a'); element.setAttribute('href', 'data:text/plain;charset=utf-8,' + encodeURIComponent(cleanText)); element.setAttribute('download', filename); element.style.display = 'none'; document.body.appendChild(element); element.click(); document.body.removeChild(element); },
             
@@ -12022,10 +12097,10 @@ editor.addEventListener('paste', (e) => {
                     if (!isAutoSave) alert("Error saving note."); 
                 } 
             },
-            printNote: (title) => { 
-                const contentHtml = document.getElementById('note-content-editor').innerHTML; 
-                const html = `<h1>${title}</h1><br><div style="font-family: sans-serif; line-height: 1.6;">${contentHtml}</div>`; 
-                window.appHandlers.printContent(title, html); 
+            printNote: (title) => {
+                const editor = document.getElementById('note-content-editor');
+                if (!editor) { alert('Open a note first before printing.'); return; }
+                window.appHandlers.printContent(title || 'Lex Note', editor.innerHTML);
             },
             deleteNote: (noteId) => { Modal.show({ title: '<i class="fas fa-trash text-red-500"></i> Delete Page', content: '<p class="text-slate-600">Are you sure you want to delete this page permanently?</p>', submitText: 'Delete', submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700', onSubmit: async () => { const noteRecord = (views.subject_notebook.notesData || []).find(note => note.id === noteId); if (noteRecord?.chunkedMasterReviewer) await MasterReviewerStorage.remove(noteId); await AppDB.delete('notes', noteId); views.subject_notebook.activeNoteId = null; document.getElementById('notebook-editor-area').innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-slate-400"><i class="fas fa-book-open text-6xl mb-4 opacity-20"></i><p class="font-medium text-slate-500">Page deleted.</p></div>`; } }); },
 
