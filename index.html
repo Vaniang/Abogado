@@ -1031,21 +1031,19 @@ let currentUser = null;
         };
 
         const DEFAULT_NOTE_SECTIONS = [
-            { id: 'dashboard', order: 0, label: '00 — Subject Dashboard', icon: 'fa-chart-pie' },
-            { id: 'class_notes', order: 1, label: '01 — Class Notes', icon: 'fa-pen-to-square' },
-            { id: 'codal_provisions', order: 2, label: '02 — Codal Provisions', icon: 'fa-scale-balanced' },
-            { id: 'case_digests', order: 3, label: '03 — Case Analysis Notes', icon: 'fa-gavel' },
-            { id: 'master_outline', order: 4, label: '04 — Subject Master Reviewer', icon: 'fa-sitemap' }
-            ];
+            { id: 'dashboard', order: 0, label: 'Overview', icon: 'fa-chart-pie' },
+            { id: 'class_notes', order: 1, label: 'Class Notes', icon: 'fa-pen-to-square' },
+            { id: 'codal_provisions', order: 2, label: 'Codal Provisions', icon: 'fa-scale-balanced' },
+            { id: 'case_digests', order: 3, label: 'Case Analysis Notes', icon: 'fa-gavel' },
+            { id: 'master_outline', order: 4, label: 'Master Reviewer', icon: 'fa-sitemap' }
+        ];
 
         const NOTE_TEMPLATES = {
             blank: '',
-            class_note: `<div class="note-template-block"><h2>Topic</h2><p class="note-template-placeholder">Enter the lesson or assigned topic.</p><h2>Date and Professor</h2><p class="note-template-placeholder">Enter the class date and professor.</p><h2>Assigned Materials</h2><p class="note-template-placeholder">List codal provisions, cases, and readings.</p><h2>Legal Provisions</h2><p class="note-template-placeholder">Paste or summarize the controlling provisions.</p><h2>Professor’s Discussion</h2><p class="note-template-placeholder">Record the main discussion and examples.</p><h2>Important Doctrines</h2><p class="note-template-placeholder">State the rules, tests, and exceptions.</p><h2>Questions for Clarification</h2><p class="note-template-placeholder">List unresolved questions.</p><h2>Possible Recitation Questions</h2><p class="note-template-placeholder">Prepare questions and concise answers.</p><h2>Personal Summary</h2><p class="note-template-placeholder">Write your own synthesis.</p></div>`,
-            case_digest: `<div class="note-template-block"><h2>Case Title and Citation</h2><p class="note-template-placeholder">Case title, G.R. No., date, ponente, division or En Banc.</p><h2>Subject and Topic</h2><p class="note-template-placeholder">Identify the relevant subject, topic, and provision.</p><h2>Facts</h2><p class="note-template-placeholder">State only the legally material facts.</p><h2>Issue</h2><p class="note-template-placeholder">Frame the legal issue as a question.</p><h2>Ruling</h2><p class="note-template-placeholder">Answer the issue and state the disposition.</p><h2>Ratio Decidendi</h2><p class="note-template-placeholder">Explain the Court’s reasoning.</p><h2>Doctrine</h2><p class="note-template-placeholder">State the controlling doctrine precisely.</p><h2>Recitation Summary</h2><p class="note-template-placeholder">Prepare a concise oral summary.</p></div>`,
-            codal_note: `<div class="note-template-block"><h2>Law and Article/Section</h2><p class="note-template-placeholder">Identify the source and provision.</p><h2>Exact Provision</h2><p class="note-template-placeholder">Insert the relevant codal text.</p><h2>Elements or Requisites</h2><p class="note-template-placeholder">Break down the provision.</p><h2>General Rule</h2><p class="note-template-placeholder">State the general rule.</p><h2>Exceptions</h2><p class="note-template-placeholder">List recognized exceptions.</p><h2>Related Cases</h2><p class="note-template-placeholder">Link or list jurisprudence.</p><h2>Tagalog Explanation</h2><p class="note-template-placeholder">Ipaliwanag ang provision sa simple at natural na Filipino/Taglish. Panatilihin ang mahahalagang legal terms sa English at ipaliwanag ang kahulugan nito sa Filipino.</p><h2>Illustration</h2><p class="note-template-placeholder">Create a practical example.</p><h2>Memory Aid</h2><p class="note-template-placeholder">Add a mnemonic or recall cue.</p></div>`,
-            case_comparison: `<div class="note-template-block"><h2>Legal Issue</h2><p class="note-template-placeholder">State the common issue.</p><h2>Case A</h2><p class="note-template-placeholder">Facts, ruling, and doctrine.</p><h2>Case B</h2><p class="note-template-placeholder">Facts, ruling, and doctrine.</p><h2>Common Doctrine</h2><p class="note-template-placeholder">Identify the shared principle.</p><h2>Material Difference</h2><p class="note-template-placeholder">Explain why the outcomes or applications differ.</p><h2>When Each Case Applies</h2><p class="note-template-placeholder">State the proper context for each authority.</p></div>`,
-            recitation: `<div class="note-template-block"><h2>Question</h2><p class="note-template-placeholder">Write the professor-style question.</p><h2>Direct Answer</h2><p class="note-template-placeholder">Answer yes/no or state the controlling conclusion.</p><h2>Legal Basis</h2><p class="note-template-placeholder">State the rule, provision, or doctrine.</p><h2>Application</h2><p class="note-template-placeholder">Apply the rule to the facts.</p><h2>Exceptions and Follow-up Questions</h2><p class="note-template-placeholder">Anticipate possible follow-ups.</p></div>`,
-            master_reviewer: `<div class="note-template-block subject-master-reviewer"><h1>Subject Master Reviewer</h1><div class="reviewer-meta"><p><strong>Subject:</strong> </p><p><strong>Professor:</strong> </p><p><strong>Semester:</strong> </p><p><strong>Examination Coverage:</strong> </p><p><strong>Date Updated:</strong> </p></div><h2>I. Topic Overview</h2><p class="note-template-placeholder">Summarize the coverage and explain how the topics relate to one another.</p><h2>II. Governing Laws and Codal Provisions</h2><p class="note-template-placeholder">List controlling articles, sections, rules, and their essential meaning.</p><h2>III. General Rules, Elements, and Requisites</h2><p class="note-template-placeholder">State the principal rules and organize their elements or requisites.</p><h2>IV. Exceptions and Qualifications</h2><p class="note-template-placeholder">List exceptions, limitations, and special applications.</p><h2>V. Important Doctrines</h2><p class="note-template-placeholder">State each doctrine, its explanation, and the related case.</p><h2>VI. Leading Cases</h2><p class="note-template-placeholder">List the cases most likely to be used in recitation or examinations.</p><h2>VII. Important Distinctions</h2><p class="note-template-placeholder">Compare similar concepts and identify their material differences.</p><h2>VIII. Analytical Steps and Sample Applications</h2><p class="note-template-placeholder">Create a step-by-step approach for answering legal problems.</p><h2>IX. Possible Recitation and Bar Questions</h2><p class="note-template-placeholder">Add questions and concise suggested answers.</p><h2>X. Memory Aids</h2><p class="note-template-placeholder">Add mnemonics, keywords, and quick-recall rules.</p><h2>XI. Exam Checklist</h2><ul><li>Know the general rules.</li><li>Memorize the elements and requisites.</li><li>Identify the exceptions.</li><li>Review the leading cases and doctrines.</li><li>Practice applying the rules to facts.</li></ul><h2>XII. Personal Synthesis</h2><p class="note-template-placeholder">Explain the entire coverage in your own words.</p></div>`
+            class_note: `<div class="note-template-block"><h2>Topic and Date</h2><p class="note-template-placeholder">Lesson or assigned topic, class date, and professor.</p><h2>Assigned Readings and Provisions</h2><p class="note-template-placeholder">List the codal provisions, cases, and readings.</p><h2>Key Discussion Points</h2><p class="note-template-placeholder">Record the main rules, examples, and the professor's emphasis.</p><h2>Doctrines and Exceptions</h2><p class="note-template-placeholder">State the controlling rules, elements, and exceptions.</p><h2>Questions and Summary</h2><p class="note-template-placeholder">List unresolved questions and write your own synthesis.</p></div>`,
+            codal_note: `<div class="note-template-block"><h2>Law and Article / Section</h2><p class="note-template-placeholder">Identify the law and provision.</p><h2>Exact Provision</h2><p class="note-template-placeholder">Insert the relevant codal text.</p><h2>Rule, Elements, and Exceptions</h2><p class="note-template-placeholder">State the general rule, break down the requisites, and list the exceptions.</p><h2>Related Cases and Application</h2><p class="note-template-placeholder">List related cases and explain how the rule applies.</p><h2>Tagalog Explanation and Memory Aid</h2><p class="note-template-placeholder">Ipaliwanag ang provision sa simple at natural na Filipino/Taglish, then add a mnemonic or recall cue.</p></div>`,
+            case_digest: `<div class="note-template-block"><h2>Case Title and Citation</h2><p class="note-template-placeholder">Case title, G.R. No., date, ponente, and division.</p><h2>Facts</h2><p class="note-template-placeholder">State only the legally material facts.</p><h2>Issue</h2><p class="note-template-placeholder">Frame the legal issue as a question.</p><h2>Ruling and Ratio Decidendi</h2><p class="note-template-placeholder">State the Court's answer, disposition, and controlling reasoning.</p><h2>Doctrine</h2><p class="note-template-placeholder">State the controlling doctrine precisely.</p><h2>Recitation Summary</h2><p class="note-template-placeholder">Prepare a concise oral summary.</p></div>`,
+            recitation: `<div class="note-template-block"><h2>Question</h2><p class="note-template-placeholder">Write the professor-style question.</p><h2>Direct Answer</h2><p class="note-template-placeholder">Answer yes/no or state the controlling conclusion.</p><h2>Legal Basis</h2><p class="note-template-placeholder">State the rule, provision, or doctrine.</p><h2>Application and Exceptions</h2><p class="note-template-placeholder">Apply the rule to the facts and anticipate follow-up questions.</p></div>`
         };
 
         const Security = {
@@ -4439,13 +4437,6 @@ async ocrPdf(file, onProgress = () => {}) {
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                 <button onclick="window.appHandlers.toggleNotebookPages()" class="lg:hidden bg-white border border-slate-200 text-slate-700 px-3 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-list mr-2"></i>Pages</button>
-                <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 subject-tabs">
-                <button id="subject-tab-notebook" onclick="window.appHandlers.showSubjectOverview()" class="px-3 py-1.5 rounded-md text-xs font-bold transition"><i class="fas fa-book-open mr-1"></i>Notebook</button>
-                <button id="subject-tab-materials" onclick="window.appHandlers.showSubjectMaterials()" class="px-3 py-1.5 rounded-md text-xs font-bold transition" title="Upload and study this subject's readings"><i class="fas fa-folder-open mr-1"></i>Study Materials</button>
-                <button id="subject-tab-assigned-cases" onclick="window.appHandlers.showSubjectAssignedCases()" class="px-3 py-1.5 rounded-md text-xs font-bold transition" title="Track assigned cases and digest them from their source links"><i class="fas fa-list-ul mr-1"></i>Assigned Cases</button>
-                <button id="subject-tab-digests" onclick="window.appHandlers.showSubjectDigests()" class="px-3 py-1.5 rounded-md text-xs font-bold transition"><i class="fas fa-gavel mr-1"></i>Case Digests</button>
-                <button id="subject-tab-doctrines" onclick="window.appHandlers.showSubjectDoctrines()" class="px-3 py-1.5 rounded-md text-xs font-bold transition"><i class="fas fa-table mr-1"></i>Doctrine Matrix</button>
-                </div>
                 <button onclick="window.appHandlers.addNote('${this.subjectId}')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition shadow-sm flex-shrink-0"><i class="fas fa-plus mr-2"></i>New Page</button>
                 <button onclick="window.appHandlers.discussProvision()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition shadow-sm flex-shrink-0"><i class="fas fa-book-open mr-2"></i>Discuss Provision</button>
                 </div>
@@ -4485,10 +4476,10 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.digestsData = [];
                 this.doctrinesData = [];
                 this.materialsData = [];
+                this.syllabusData = [];
                 this.assignedCasesData = [];
                 this.currentMaterialId = null;
                 document.getElementById('content-area').innerHTML = this.render();
-                this.refreshTabStyles();
 
                 this.unsubscribeNotes = AppDB.subscribeQuery('notes', 'subjectId', '==', subjectId, snapshot => {
                     this.notesData = [];
@@ -4496,9 +4487,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     this.renderSidebar();
                     if (this.activePanel === 'overview') this.showOverview();
                 });
-                this.unsubscribeDigests = AppDB.subscribe('digests', snapshot => {
-                    this.digestsData = [];
-                    snapshot.forEach(record => this.digestsData.push({ id: record.id, ...record.data() }));
+                this.unsubscribeDigests = this.subscribeSubjectCollection('digests', 'digestsData', () => {
                     if (this.activePanel === 'digests') this.showDigests();
                     else if (this.activePanel === 'overview') this.showOverview();
                 });
@@ -4530,9 +4519,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     'lex:digest-deleted',
                     this.digestDeletedListener
                 );
-                this.unsubscribeDoctrines = AppDB.subscribe('doctrines', snapshot => {
-                    this.doctrinesData = [];
-                    snapshot.forEach(record => this.doctrinesData.push({ id: record.id, ...record.data() }));
+                this.unsubscribeDoctrines = this.subscribeSubjectCollection('doctrines', 'doctrinesData', () => {
                     if (this.activePanel === 'doctrines') this.showDoctrines();
                     else if (this.activePanel === 'overview') this.showOverview();
                 });
@@ -4582,34 +4569,45 @@ async ocrPdf(file, onProgress = () => {}) {
                     this.digestDeletedListener = null;
                 }
             }
-
-            refreshTabStyles() {
-                const notebookTab = document.getElementById('subject-tab-notebook');
-                const materialsTab = document.getElementById('subject-tab-materials');
-                const assignedCasesTab = document.getElementById('subject-tab-assigned-cases');
-                const digestTab = document.getElementById('subject-tab-digests');
-                const doctrineTab = document.getElementById('subject-tab-doctrines');
-                const activeClasses = ['bg-white', 'text-blue-700', 'shadow-sm'];
-                const inactiveClasses = ['text-slate-500', 'hover:text-slate-800'];
-                [notebookTab, materialsTab, assignedCasesTab, digestTab, doctrineTab].forEach(tab => {
-                    if (!tab) return;
-                    tab.classList.remove(...activeClasses, ...inactiveClasses);
-                    tab.classList.add(...inactiveClasses);
+            subscribeSubjectCollection(collectionName, targetKey, onUpdate) {
+                const maps = [new Map(), new Map(), new Map()];
+                const emit = () => {
+                    const merged = new Map();
+                    maps.forEach(map => map.forEach((record, id) => {
+                        merged.set(id, { ...(merged.get(id) || {}), ...record });
+                    }));
+                    this[targetKey] = [...merged.values()];
+                    onUpdate();
+                };
+                const bind = (field, op, value, index) => AppDB.subscribeQuery(collectionName, field, op, value, snapshot => {
+                    maps[index] = new Map();
+                    snapshot.forEach(record => maps[index].set(record.id, { id: record.id, ...record.data() }));
+                    emit();
                 });
-                const activeTab =
-                    this.activePanel === 'materials'
-                        ? materialsTab
-                        : this.activePanel === 'assigned_cases'
-                        ? assignedCasesTab
-                        : this.activePanel === 'digests'
-                        ? digestTab
-                        : this.activePanel === 'doctrines'
-                        ? doctrineTab
-                        : notebookTab;
-                if (activeTab) {
-                    activeTab.classList.remove(...inactiveClasses);
-                    activeTab.classList.add(...activeClasses);
+                const unsubscribeLinked = bind('subjectIds', 'array-contains', this.subjectId, 0);
+                const unsubscribePrimary = bind('primarySubjectId', '==', this.subjectId, 1);
+                let cancelled = false;
+                const legacyName = String(this.subjectName || '').trim();
+                if (legacyName && typeof AppDB.whereAll === 'function') {
+                    Promise.all([
+                        AppDB.whereAll(collectionName, 'subject', '==', legacyName),
+                        AppDB.whereAll(collectionName, 'subjectName', '==', legacyName),
+                        AppDB.whereAll(collectionName, 'notebook', '==', legacyName)
+                    ]).then(groups => {
+                        if (cancelled) return;
+                        const legacy = new Map();
+                        groups.flat().forEach(record => legacy.set(record.id, record));
+                        maps[2] = legacy;
+                        emit();
+                    }).catch(error => {
+                        console.warn('Could not load legacy linked records:', collectionName, error);
+                    });
                 }
+                return () => {
+                    cancelled = true;
+                    unsubscribeLinked();
+                    unsubscribePrimary();
+                };
             }
             recordLinkedToSubject(record) {
                 if (!record) return false;
@@ -4644,22 +4642,28 @@ async ocrPdf(file, onProgress = () => {}) {
                     .filter(record => this.recordLinkedToSubject(record))
                     .sort((a, b) => (a.article || a.topic || '').localeCompare(b.article || b.topic || '', undefined, { numeric: true, sensitivity: 'base' }));
             }
+            generatedReviewer() {
+                return (this.notesData || []).find(note =>
+                    (note.sectionId || '') === 'master_outline' &&
+                    note.generated === true &&
+                    (note.noteType === 'master_reviewer_generated' ||
+                     note.generationKey === 'subject_master_reviewer_v2' ||
+                     note.generationKey === 'subject_master_reviewer_v3_chunked')
+                ) || null;
+            }
             renderSidebar() {
                 const list = document.getElementById('notebook-pages-list'); if (!list) return;
                 const dashboardActive = this.activePanel === 'overview';
-                list.innerHTML = `<button onclick="window.appHandlers.showSubjectOverview()" class="w-full text-left px-5 py-4 border-b border-slate-200 ${dashboardActive ? 'bg-slate-900 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-900'} text-sm font-bold flex items-center gap-3"><i class="fas fa-chart-pie text-amber-400"></i>00 — Subject Dashboard</button>`;
-                DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard').forEach(section => {
+                list.innerHTML = `<button onclick="window.appHandlers.showSubjectOverview()" class="w-full text-left px-5 py-4 border-b border-slate-200 ${dashboardActive ? 'bg-slate-900 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-900'} text-sm font-bold flex items-center gap-3"><i class="fas fa-chart-pie text-amber-400"></i>Overview</button>`;
+                DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard' && section.id !== 'syllabus').forEach(section => {
                     const sectionNotes = this.notesData.filter(note => (note.sectionId || 'class_notes') === section.id).sort((a, b) => {
                         const orderDiff = (a.order || 0) - (b.order || 0); if (orderDiff) return orderDiff;
                         return (a.title || '').localeCompare(b.title || '', undefined, { numeric: true, sensitivity: 'base' });
                     });
                     const heading = document.createElement('div');
                     heading.className = 'notebook-section-heading px-4 py-2.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex justify-between items-center';
-                    const reviewerGenerateButton = section.id === 'master_outline' ? `<button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="text-amber-600 hover:text-amber-800" title="Generate from subject materials"><i class="fas fa-wand-magic-sparkles"></i></button>` : '';
-                    const isSyllabus = section.id === 'syllabus';
-                    const actionBtn = isSyllabus
-                        ? `<button onclick="window.appHandlers.openSyllabusTracker()" class="text-emerald-600 hover:text-emerald-800" title="Open Syllabus Tracker"><i class="fas fa-list-check"></i></button>`
-                        : `<button onclick="window.appHandlers.addNote('${this.subjectId}', '${section.id}')" class="text-blue-600 hover:text-blue-800" title="Add page"><i class="fas fa-plus"></i></button>`;
+                    const reviewerGenerateButton = section.id === 'master_outline' ? `<button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="text-amber-600 hover:text-amber-800" title="Generate Master Reviewer"><i class="fas fa-wand-magic-sparkles"></i></button>` : '';
+                    const actionBtn = `<button onclick="window.appHandlers.addNote('${this.subjectId}', '${section.id}')" class="text-blue-600 hover:text-blue-800" title="Add page"><i class="fas fa-plus"></i></button>`;
                     heading.innerHTML = `<span><i class="fas ${section.icon} mr-2"></i>${Security.escapeHTML(section.label)}</span><span class="flex items-center gap-3">${reviewerGenerateButton}${actionBtn}</span>`;
                     list.appendChild(heading);
                     if (!sectionNotes.length) {
@@ -4679,7 +4683,6 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.activeNoteId = null;
                 this.activePanel = 'overview';
                 this.renderSidebar();
-                this.refreshTabStyles();
                 const area = document.getElementById('notebook-editor-area'); if (!area) return;
                 const total = this.notesData.length;
                 const digestCount = this.linkedDigests().length;
@@ -4689,27 +4692,45 @@ async ocrPdf(file, onProgress = () => {}) {
                 const pendingAssignedCases = this.assignedCasesData.filter(
                     item => item.status !== 'digested' && !item.digestId
                 ).length;
-                const sectionCards = DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard').map(section => {
-                    const count = this.notesData.filter(note => (note.sectionId || 'class_notes') === section.id).length;
-                    return `<button onclick="window.appHandlers.addNote('${this.subjectId}', '${section.id}')" class="text-left bg-white border border-slate-200 rounded-xl p-4 hover:border-blue-300 hover:shadow-sm transition"><div class="flex justify-between items-center"><i class="fas ${section.icon} text-blue-500"></i><span class="text-2xl font-bold text-slate-700">${count}</span></div><p class="text-xs font-bold text-slate-500 mt-3">${Security.escapeHTML(section.label.replace(/^\d+ — /, ''))}</p></button>`;
-                }).join('');
-                area.innerHTML = `<div class="p-8 overflow-y-auto"><div class="max-w-6xl mx-auto">
-                    <div class="bg-gradient-to-r from-blue-800 to-slate-900 rounded-2xl p-8 text-white shadow-lg"><p class="text-xs uppercase tracking-widest text-blue-200 font-bold">Subject Notebook</p><h3 class="text-3xl font-bold serif-text mt-2">${Security.escapeHTML(this.subjectName)}</h3><p class="text-blue-100 mt-2">${total} organized page${total === 1 ? '' : 's'} in ${Security.escapeHTML(AppState.activeLabel())}</p><button onclick="window.appHandlers.addNote('${this.subjectId}')" class="mt-5 bg-white text-blue-800 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-plus mr-2"></i>Create a Page</button></div>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
-                    <button onclick="window.appHandlers.showSubjectMaterials()" class="bg-white border border-emerald-200 rounded-xl p-5 text-left hover:shadow-md hover:border-emerald-400 transition"><div class="flex justify-between items-center"><div><p class="text-xs uppercase tracking-widest font-bold text-emerald-600">Grounded Study Library</p><h4 class="text-lg font-bold text-slate-800 mt-1">Study Materials</h4></div><span class="text-4xl font-bold text-emerald-600">${materialCount}</span></div><p class="text-sm text-slate-500 mt-3">Upload a PDF, open its study tools, then save useful notes and questions to your notebook.</p></button>
-                    <button onclick="window.appHandlers.showSubjectAssignedCases()" class="bg-white border border-indigo-200 rounded-xl p-5 text-left hover:shadow-md hover:border-indigo-400 transition"><div class="flex justify-between items-center gap-4"><div><p class="text-xs uppercase tracking-widest font-bold text-indigo-600">Case Assignment Queue</p><h4 class="text-lg font-bold text-slate-800 mt-1">Assigned Cases</h4></div><div class="text-right"><span class="text-4xl font-bold text-indigo-600">${assignedCaseCount}</span><p class="text-[10px] font-black uppercase tracking-wider text-amber-600">${pendingAssignedCases} pending</p></div></div><p class="text-sm text-slate-500 mt-3">Load case titles and source links once, then digest each case directly into the Case Library and this Subject.</p></button>
-                        <button onclick="window.appHandlers.showSubjectDigests()" class="bg-white border border-amber-200 rounded-xl p-5 text-left hover:shadow-md hover:border-amber-400 transition"><div class="flex justify-between items-center"><div><p class="text-xs uppercase tracking-widest font-bold text-amber-600">Linked Master Library</p><h4 class="text-lg font-bold text-slate-800 mt-1">Case Digests</h4></div><span class="text-4xl font-bold text-amber-600">${digestCount}</span></div><p class="text-sm text-slate-500 mt-3">The same records shown in Consolidated Case Digests—no duplicate copies.</p></button>
-                        <button onclick="window.appHandlers.showSubjectDoctrines()" class="bg-white border border-blue-200 rounded-xl p-5 text-left hover:shadow-md hover:border-blue-400 transition"><div class="flex justify-between items-center"><div><p class="text-xs uppercase tracking-widest font-bold text-blue-600">Linked Master Library</p><h4 class="text-lg font-bold text-slate-800 mt-1">Doctrine Matrix</h4></div><span class="text-4xl font-bold text-blue-600">${doctrineCount}</span></div><p class="text-sm text-slate-500 mt-3">Edit once and the doctrine updates globally and inside this subject.</p></button>
+                const reviewer = this.generatedReviewer();
+                const toolCard = (onclick, icon, tone, title, detail, count) => `<button onclick="${onclick}" class="text-left bg-slate-50 border border-slate-200 rounded-xl p-4 hover:border-blue-300 hover:bg-white hover:shadow-sm transition flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-lg ${tone} flex items-center justify-center flex-shrink-0"><i class="fas ${icon}"></i></div>
+                    <div class="min-w-0 flex-1"><p class="text-sm font-bold text-slate-800">${title}</p><p class="text-xs text-slate-500 truncate">${detail}</p></div>
+                    <span class="text-2xl font-bold text-slate-700">${count}</span>
+                    <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
+                </button>`;
+                const caseDetail = assignedCaseCount
+                    ? (pendingAssignedCases ? `${pendingAssignedCases} pending of ${assignedCaseCount}` : `${assignedCaseCount} case${assignedCaseCount === 1 ? '' : 's'}, all digested`)
+                    : 'No assigned cases yet';
+                area.innerHTML = `<div class="p-6 md:p-8 overflow-y-auto"><div class="max-w-5xl mx-auto">
+                    <div class="bg-gradient-to-r from-blue-800 to-slate-900 rounded-2xl p-6 md:p-8 text-white shadow-lg">
+                        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                            <div><p class="text-xs uppercase tracking-widest text-blue-200 font-bold">Subject Notebook</p><h3 class="text-3xl font-bold serif-text mt-2">${Security.escapeHTML(this.subjectName)}</h3><p class="text-blue-100 mt-2">${total} page${total === 1 ? '' : 's'} • ${Security.escapeHTML(AppState.activeLabel())}</p></div>
+                            <button onclick="window.appHandlers.addNote('${this.subjectId}')" class="bg-white text-blue-800 hover:bg-blue-50 px-4 py-2 rounded-lg text-sm font-bold shadow-sm flex-shrink-0"><i class="fas fa-plus mr-2"></i>New Page</button>
+                        </div>
                     </div>
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">${sectionCards}</div>
-                    <div class="mt-6 bg-gradient-to-r from-indigo-700 to-slate-900 rounded-xl p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4"><div><p class="text-xs uppercase tracking-widest text-indigo-200 font-bold">Final Consolidated Reviewer</p><h4 class="text-xl font-bold serif-text mt-1">Subject Master Reviewer</h4><p class="text-sm text-indigo-100 mt-2 max-w-2xl">Create a structured blank reviewer or compile your existing notes, linked case digests, and linked doctrines into one editable page.</p></div><div class="flex flex-wrap gap-2 flex-shrink-0"><button onclick="window.appHandlers.addNote('${this.subjectId}', 'master_outline')" class="bg-white/10 hover:bg-white/20 border border-white/20 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-file-lines mr-2"></i>Use Template</button><button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>Generate from Materials</button></div></div>
-                    <div class="mt-6 bg-amber-50 border border-amber-200 rounded-xl p-5"><h4 class="font-bold text-amber-800"><i class="fas fa-link mr-2"></i>One record, multiple views</h4><p class="text-sm text-amber-900/80 mt-2">Use the linked Case Digests and Doctrine Matrix tabs for master records. Use notebook sections 05 and 06 only for personal analysis, professor comments, and class synthesis.</p></div>
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 md:p-6 mt-6 shadow-sm">
+                        <div class="mb-4"><h4 class="text-lg font-bold text-slate-800">Summary & Links</h4><p class="text-sm text-slate-500">Open the study tools linked to this subject.</p></div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            ${toolCard('window.appHandlers.showSubjectMaterials()', 'fa-folder-open', 'bg-emerald-50 text-emerald-600', 'Study Materials', 'Readings and PDF study tools', materialCount)}
+                            ${toolCard('window.appHandlers.showSubjectAssignedCases()', 'fa-list-ul', 'bg-indigo-50 text-indigo-600', 'Assigned Cases', caseDetail, assignedCaseCount)}
+                            ${toolCard('window.appHandlers.showSubjectDigests()', 'fa-gavel', 'bg-amber-50 text-amber-600', 'Case Digests', 'Cases linked to this subject', digestCount)}
+                            ${toolCard('window.appHandlers.showSubjectDoctrines()', 'fa-table', 'bg-blue-50 text-blue-600', 'Doctrine Matrix', 'Doctrines linked to this subject', doctrineCount)}
+                        </div>
+                    </div>
+                    <div class="mt-6 bg-gradient-to-r from-indigo-700 to-slate-900 rounded-2xl p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div><p class="text-xs uppercase tracking-widest text-indigo-200 font-bold">Master Reviewer</p><h4 class="text-xl font-bold serif-text mt-1">${reviewer ? 'Your Master Reviewer is ready' : 'Compile your subject reviewer'}</h4><p class="text-sm text-indigo-100 mt-2 max-w-xl">${reviewer ? 'Regenerate it after adding new notes, linked cases, or doctrines.' : 'Combine your notebook pages, linked case digests, and linked doctrines into one editable page.'}</p></div>
+                        <div class="flex flex-wrap gap-2 flex-shrink-0">
+                            ${reviewer ? `<button onclick="window.appHandlers.openGeneratedReviewer()" class="bg-white text-indigo-800 hover:bg-indigo-50 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-book-open mr-2"></i>Open Reviewer</button>` : ''}
+                            <button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>${reviewer ? 'Regenerate' : 'Generate'}</button>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-4"><i class="fas fa-circle-info mr-1"></i>Notebook pages are your personal notes. Case Digests and Doctrines stay linked to the master libraries so there are no duplicate records.</p>
                 </div></div>`;
             }
             showSyllabusTracker() {
     this.activeNoteId = null;
     this.activePanel = 'syllabus';
-    this.refreshTabStyles();
     const area = document.getElementById('notebook-editor-area');
     if (!area) return;
 
@@ -4771,6 +4792,7 @@ async ocrPdf(file, onProgress = () => {}) {
 
     area.innerHTML = `<div class="p-8 overflow-y-auto h-full">
         <div class="max-w-5xl mx-auto">
+            <button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-blue-700 mb-3"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button>
             <div class="flex justify-between items-end mb-6">
                 <div>
                     <h3 class="text-2xl font-bold text-slate-800">Syllabus Tracker</h3>
@@ -4812,7 +4834,6 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.activePanel = 'assigned_cases';
                 this.currentMaterialId = null;
                 this.renderSidebar();
-                this.refreshTabStyles();
 
                 const area = document.getElementById('notebook-editor-area');
                 if (!area) return;
@@ -4886,12 +4907,10 @@ async ocrPdf(file, onProgress = () => {}) {
                         <div class="max-w-6xl mx-auto">
                             <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-4 mb-6">
                                 <div>
-                                    <p class="text-xs uppercase tracking-[.2em] font-black text-indigo-600">Subject Case Assignment Queue</p>
+                                    <button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-indigo-700 mb-3"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button>
+                                    <p class="text-xs uppercase tracking-[.2em] font-black text-indigo-600">Assigned Cases</p>
                                     <h3 class="text-2xl font-black text-slate-900 serif-text mt-1">${Security.escapeHTML(this.subjectName)} — Assigned Cases</h3>
-                                    <p class="text-sm text-slate-500 mt-2 max-w-3xl leading-relaxed">
-                                        Load your assigned case titles and public source links. Clicking <b>Digest Case</b> opens the source with Gemini URL Context,
-                                        creates the full digest, saves it to the master Case Library, links it to this Subject, and runs Doctrine/Dictionary auto-building.
-                                    </p>
+                                    <p class="text-sm text-slate-500 mt-2 max-w-3xl leading-relaxed">Add assigned case titles and public source links, then digest each case into the master Case Library and this subject.</p>
                                 </div>
 
                                 <div class="flex flex-wrap gap-2">
@@ -4941,7 +4960,6 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.activePanel = 'materials';
                 this.currentMaterialId = null;
                 this.renderSidebar();
-                this.refreshTabStyles();
                 const area = document.getElementById('notebook-editor-area');
                 if (!area) return;
                 const cards = this.materialsData.map(material => {
@@ -4982,9 +5000,8 @@ async ocrPdf(file, onProgress = () => {}) {
                     </div>`;
                 }).join('');
                 area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto">
-                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-emerald-600">Subject Reference Library</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Materials</h3><p class="text-sm text-slate-500 mt-1">Upload PDF readings and use their extracted pages as the primary basis for notes and class questions.</p></div><button onclick="window.appHandlers.uploadSubjectMaterial()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-cloud-arrow-up mr-2"></i>Upload PDF</button></div>
-                    <div class="mb-5 grid grid-cols-1 md:grid-cols-3 gap-3"><div class="bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs font-bold text-emerald-700 uppercase tracking-widest">Step 1</p><p class="font-bold text-slate-800 mt-1">Upload a reading</p><p class="text-xs text-slate-500 mt-1">Use a text-based PDF and add its topic or coverage.</p></div><div class="bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs font-bold text-emerald-700 uppercase tracking-widest">Step 2</p><p class="font-bold text-slate-800 mt-1">Use this material</p><p class="text-xs text-slate-500 mt-1">Ask a question, generate notes, or practise professor-style questions.</p></div><div class="bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs font-bold text-emerald-700 uppercase tracking-widest">Step 3</p><p class="font-bold text-slate-800 mt-1">Save to your notebook</p><p class="text-xs text-slate-500 mt-1">Keep useful output as an editable page with its source pages.</p></div></div>
-                    <div class="mb-5 bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-900"><i class="fas fa-shield-halved mr-2"></i><b>Source-based study:</b> Lex sends only relevant passages from the selected PDF to Gemini and retains the source pages in the result.</div>
+                    <button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-blue-700 mb-3"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button>
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-emerald-600">Subject Materials</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Materials</h3><p class="text-sm text-slate-500 mt-1">Upload PDF readings and use their extracted pages for notes and practice questions.</p></div><button onclick="window.appHandlers.uploadSubjectMaterial()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-cloud-arrow-up mr-2"></i>Upload PDF</button></div>
                     ${this.materialsData.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-folder-open text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No study materials yet</h4><p class="text-sm text-slate-500 mt-2 max-w-lg mx-auto">Start with a text-based PDF such as a handout, codal compilation, assigned reading, or professor's outline.</p><button onclick="window.appHandlers.uploadSubjectMaterial()" class="mt-5 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-plus mr-2"></i>Upload Your First PDF</button></div>`}
                 </div></div>`;
             }
@@ -4995,7 +5012,6 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.activePanel = 'materials';
                 this.currentMaterialId = materialId;
                 this.renderSidebar();
-                this.refreshTabStyles();
                 const savedKey = localStorage.getItem('gemini_api_key') || '';
                 const area = document.getElementById('notebook-editor-area');
                 if (!area) return;
@@ -5190,7 +5206,6 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.activeNoteId = null;
                 this.activePanel = 'digests';
                 this.renderSidebar();
-                this.refreshTabStyles();
                 const area = document.getElementById('notebook-editor-area'); if (!area) return;
                 const records = this.linkedDigests();
                 const cards = records.map(digest => {
@@ -5278,13 +5293,12 @@ async ocrPdf(file, onProgress = () => {}) {
   </div>`;
 }).join('');
                 const discussedCount = records.filter(digest => Array.isArray(digest.discussedSubjectIds) && digest.discussedSubjectIds.includes(this.subjectId)).length;
-                area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto"><div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-amber-600">Filtered Master Library</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Case Digests</h3><p class="text-sm text-slate-500 mt-1">These are live master records from the Case Library, displayed only when linked to this subject. Deleting a case from the Case Library removes it here automatically; use Unlink if you want to remove it only from this subject. Pending cases are listed first; discussed cases move to the bottom automatically. When you open a digest, long Facts are formatted into study-friendly bullets without changing the saved master text.</p><p class="text-xs font-bold mt-2 ${discussedCount === records.length && records.length ? 'text-emerald-700' : 'text-slate-500'}"><i class="fas fa-check-circle mr-1"></i>${discussedCount} of ${records.length} case${records.length === 1 ? '' : 's'} discussed</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.printAllSubjectCaseDoctrines()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm" title="Print all linked cases together: Title, Brief Facts, complete Doctrine, and Supreme Court Application"><i class="fas fa-print mr-2"></i>Print All Case Doctrines</button><button onclick="window.appHandlers.linkExistingDigestToCurrentSubject()" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-link mr-2"></i>Link Existing</button><button onclick="window.appHandlers.addDigestForCurrentSubject()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-plus mr-2"></i>New Digest</button></div></div>${records.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-gavel text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No case digests linked yet</h4><p class="text-sm text-slate-500 mt-2">Create a digest here or link an existing record from the consolidated library.</p></div>`}</div></div>`;
+                area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto"><button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-blue-700 mb-3"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button><div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-amber-600">Subject Case Digests</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Case Digests</h3><p class="text-sm text-slate-500 mt-1">Live records from the Case Library linked to this subject. Pending cases stay on top; discussed cases move to the bottom.</p><p class="text-xs font-bold mt-2 ${discussedCount === records.length && records.length ? 'text-emerald-700' : 'text-slate-500'}"><i class="fas fa-check-circle mr-1"></i>${discussedCount} of ${records.length} case${records.length === 1 ? '' : 's'} discussed</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.printAllSubjectCaseDoctrines()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm" title="Print all linked cases together: Title, Brief Facts, complete Doctrine, and Supreme Court Application"><i class="fas fa-print mr-2"></i>Print All Case Doctrines</button><button onclick="window.appHandlers.navigate('digests')" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-folder-open mr-2"></i>Case Library</button><button onclick="window.appHandlers.linkExistingDigestToCurrentSubject()" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-link mr-2"></i>Link Existing</button><button onclick="window.appHandlers.addDigestForCurrentSubject()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-plus mr-2"></i>New Digest</button></div></div>${records.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-gavel text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No case digests linked yet</h4><p class="text-sm text-slate-500 mt-2">Create a digest or link an existing record from the Case Library.</p></div>`}</div></div>`;
             }
         showDoctrines() {
                 this.activeNoteId = null;
                 this.activePanel = 'doctrines';
                 this.renderSidebar();
-                this.refreshTabStyles();
                 const area = document.getElementById('notebook-editor-area'); if (!area) return;
                 const records = this.linkedDoctrines();
                 const rows = records.map(doctrine => `<tr class="align-top hover:bg-slate-50">
@@ -5294,7 +5308,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     <td class="p-4 border-b border-slate-100"><p class="text-sm text-slate-600 whitespace-pre-wrap">${Security.escapeHTML(doctrine.application || 'No application recorded.')}</p></td>
                     <td class="p-4 border-b border-slate-100"><div class="flex gap-2"><button onclick="window.appHandlers.editLinkedDoctrine('${doctrine.id}')" class="text-blue-600 hover:bg-blue-50 rounded p-2" title="Edit"><i class="fas fa-pen"></i></button><button onclick="window.appHandlers.unlinkDoctrineFromCurrentSubject('${doctrine.id}')" class="text-slate-500 hover:bg-slate-100 rounded p-2" title="Unlink"><i class="fas fa-unlink"></i></button><button onclick="window.appHandlers.deleteDoctrine('${doctrine.id}')" class="text-red-500 hover:bg-red-50 rounded p-2" title="Delete from all subjects"><i class="fas fa-trash"></i></button></div></td>
                 </tr>`).join('');
-                area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-7xl mx-auto"><div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-blue-600">Filtered Master Library</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Doctrine Library</h3><p class="text-sm text-slate-500 mt-1">Each entry is the same master doctrine displayed in the consolidated Doctrine Library.</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.linkExistingDoctrineToCurrentSubject()" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-link mr-2"></i>Link Existing</button><button onclick="window.appHandlers.addDoctrineForCurrentSubject()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-plus mr-2"></i>New Doctrine</button></div></div>${records.length ? `<div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-auto"><table class="w-full text-left min-w-[900px]"><thead class="bg-slate-50"><tr><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Article / Topic</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Case and Citation</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Doctrine</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Application</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Actions</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-table text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No doctrines linked yet</h4><p class="text-sm text-slate-500 mt-2">Create a doctrine here or link an existing entry from the consolidated matrix.</p></div>`}</div></div>`;
+                area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-7xl mx-auto"><button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-blue-700 mb-3"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button><div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-blue-600">Subject Doctrines</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Doctrine Matrix</h3><p class="text-sm text-slate-500 mt-1">Live doctrine records from the Doctrine Library linked to this subject.</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.navigate('matrix')" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-table mr-2"></i>Doctrine Library</button><button onclick="window.appHandlers.linkExistingDoctrineToCurrentSubject()" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-50"><i class="fas fa-link mr-2"></i>Link Existing</button><button onclick="window.appHandlers.addDoctrineForCurrentSubject()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-plus mr-2"></i>New Doctrine</button></div></div>${records.length ? `<div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-auto"><table class="w-full text-left min-w-[900px]"><thead class="bg-slate-50"><tr><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Article / Topic</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Case and Citation</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Doctrine</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Application</th><th class="p-4 text-xs uppercase tracking-wider text-slate-500">Actions</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-table text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No doctrines linked yet</h4><p class="text-sm text-slate-500 mt-2">Create a doctrine or link an existing entry from the Doctrine Library.</p></div>`}</div></div>`;
             }
         }
 
@@ -6878,7 +6892,7 @@ const cleanAiJsonResponse = (text) => {
             constructor(){ this.unsubscribeDigests=null; this.unsubscribeDoctrines=null; }
             render(){
                 const card=(view,icon,title,copy)=>`<button onclick="window.appHandlers.navigate('${view}')" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:shadow-md hover:border-blue-300 transition group"><div class="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl"><i class="fas ${icon}"></i></div><h4 class="font-black text-slate-800 mt-4">${title}</h4><p class="text-sm text-slate-500 mt-2 leading-relaxed">${copy}</p><p class="text-xs font-bold text-blue-600 mt-4">Open <i class="fas fa-arrow-right ml-1"></i></p></button>`;
-                return `<div class="max-w-6xl mx-auto pb-24"><div class="bg-gradient-to-r from-slate-900 to-amber-900 rounded-2xl p-7 text-white shadow-lg mb-6"><p class="text-xs uppercase tracking-[.2em] text-amber-200 font-black">Case Intelligence Workspace</p><div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mt-2"><div><h3 class="text-3xl font-black serif-text">Case Center</h3><p class="text-sm text-amber-50/80 mt-2 max-w-2xl">Digest complete decisions, organize authorities, compare doctrines, and practice professor-style recitation from the same saved case records.</p></div><div class="flex gap-2"><span id="case-center-digest-count" class="bg-white/10 border border-white/10 rounded-lg px-3 py-2 text-xs font-bold">Cases: —</span><span id="case-center-doctrine-count" class="bg-white/10 border border-white/10 rounded-lg px-3 py-2 text-xs font-bold">Doctrines: —</span></div></div></div><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">${card('case_digester','fa-wand-magic-sparkles','Digest a Case','Full Case Intelligence reads the complete text/PDF and separates Facts, Issue, Ruling, Ratio, Doctrine, and legal framework.')}${card('digests','fa-folder-open','Case Library','Browse, search, edit, print, and export consolidated case digests without duplicate copies.')}${card('case_recitation','fa-microphone-lines','Recitation Coach','Practice Facts → Issue → Ruling → Ratio → Doctrine with feedback grounded in your saved digest.')}${card('matrix','fa-table-cells-large','Doctrine Matrix','Track doctrines, provisions, and applications across subjects.')}<button onclick="window.appHandlers.navigate('subjects')" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:shadow-md hover:border-violet-300 transition"><div class="w-12 h-12 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center text-xl"><i class="fas fa-code-compare"></i></div><h4 class="font-black text-slate-800 mt-4">Compare Cases</h4><p class="text-sm text-slate-500 mt-2">Open a Subject Notebook and use the built-in Case Comparison page template.</p><p class="text-xs font-bold text-violet-600 mt-4">Open Subjects <i class="fas fa-arrow-right ml-1"></i></p></button></div></div>`;
+                return `<div class="max-w-6xl mx-auto pb-24"><div class="bg-gradient-to-r from-slate-900 to-amber-900 rounded-2xl p-7 text-white shadow-lg mb-6"><p class="text-xs uppercase tracking-[.2em] text-amber-200 font-black">Case Intelligence Workspace</p><div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mt-2"><div><h3 class="text-3xl font-black serif-text">Case Center</h3><p class="text-sm text-amber-50/80 mt-2 max-w-2xl">Digest complete decisions, organize authorities, compare doctrines, and practice professor-style recitation from the same saved case records.</p></div><div class="flex gap-2"><span id="case-center-digest-count" class="bg-white/10 border border-white/10 rounded-lg px-3 py-2 text-xs font-bold">Cases: —</span><span id="case-center-doctrine-count" class="bg-white/10 border border-white/10 rounded-lg px-3 py-2 text-xs font-bold">Doctrines: —</span></div></div></div><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">${card('case_digester','fa-wand-magic-sparkles','Digest a Case','Full Case Intelligence reads the complete text/PDF and separates Facts, Issue, Ruling, Ratio, Doctrine, and legal framework.')}${card('digests','fa-folder-open','Case Library','Browse, search, edit, print, and export consolidated case digests without duplicate copies.')}${card('case_recitation','fa-microphone-lines','Recitation Coach','Practice Facts → Issue → Ruling → Ratio → Doctrine with feedback grounded in your saved digest.')}${card('matrix','fa-table-cells-large','Doctrine Matrix','Track doctrines, provisions, and applications across subjects.')}<button onclick="window.appHandlers.navigate('subjects')" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:shadow-md hover:border-violet-300 transition"><div class="w-12 h-12 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center text-xl"><i class="fas fa-code-compare"></i></div><h4 class="font-black text-slate-800 mt-4">Compare Cases</h4><p class="text-sm text-slate-500 mt-2">Open a Subject Notebook and use a Class Note or Case Digest page to compare related rulings side by side.</p><p class="text-xs font-bold text-violet-600 mt-4">Open Subjects <i class="fas fa-arrow-right ml-1"></i></p></button></div></div>`;
             }
             init(){ this.unsubscribeDigests=AppDB.subscribe('digests',s=>{const e=document.getElementById('case-center-digest-count');if(e)e.textContent=`Cases: ${s.size}`;}); this.unsubscribeDoctrines=AppDB.subscribe('doctrines',s=>{const e=document.getElementById('case-center-doctrine-count');if(e)e.textContent=`Doctrines: ${s.size}`;}); }
         }
@@ -8261,23 +8275,19 @@ People v. Example&#9;https://...&#9;Criminal Law&#9;"></textarea>
                         row => row.id === id
                     );
 
-                if (!item) return;
+                if (!item || !item.digestId) return;
 
-                views.subject_notebook.showDigests();
+                const record =
+                    views.subject_notebook.digestsData.find(
+                        digest => digest.id === item.digestId
+                    ) || views.digests?.digestsData?.find(
+                        digest => digest.id === item.digestId
+                    );
 
-                if (item.digestId) {
-                    setTimeout(() => {
-                        const record =
-                            views.subject_notebook.digestsData.find(
-                                digest => digest.id === item.digestId
-                            );
-
-                        if (record) {
-                            window.appHandlers.openSubjectDigestModal(
-                                record.id
-                            );
-                        }
-                    }, 120);
+                if (record) {
+                    window.appHandlers.openLinkedDigest(record.id);
+                } else {
+                    window.appHandlers.openSubjectDigestModal(item.digestId);
                 }
             },
 
@@ -11337,11 +11347,15 @@ initPomoPosition: () => {
             showSubjectMaterials: () => views.subject_notebook.showMaterials(),
             openSubjectMaterial: (id) => views.subject_notebook.showMaterialWorkspace(id),
             showSubjectDigests: () => views.subject_notebook.showDigests(),
-            openSubjectDigestModal: (id) => {
-                const raw =
-                    views.subject_notebook.digestsData.find(
-                        item => item.id === id
-                    );
+            openSubjectDigestModal: async (id) => {
+                let raw = views.subject_notebook.digestsData.find(item => item.id === id) ||
+                    views.digests?.digestsData?.find(item => item.id === id);
+                if (!raw) {
+                    try {
+                        const snapshot = await AppDB.get('digests', id);
+                        if (snapshot.exists()) raw = { id: snapshot.id, ...snapshot.data() };
+                    } catch (_) {}
+                }
 
                 if (!raw) return;
 
@@ -12205,7 +12219,7 @@ getCurrentSubjectContext: () => ({
             },
 
             openLinkedDigest: (id) => {
-  const digest = views.subject_notebook.digestsData.find(d => d.id === id);
+  const digest = views.subject_notebook.digestsData.find(d => d.id === id) || views.digests?.digestsData?.find(d => d.id === id);
   if (!digest) { console.warn('Digest not found for opening:', id); return; }
   const esc = Security.escapeHTML;
   const grNo = (digest.citation || '').match(/G\.R\.\s*No\.\s*\d+/i);
@@ -12339,8 +12353,7 @@ getCurrentSubjectContext: () => ({
 },
             
             printLinkedDigest: (id) => {
-    // Find the digest in the currently loaded notebook data
-    const digest = views.subject_notebook.digestsData.find(d => d.id === id);
+    const digest = views.subject_notebook.digestsData.find(d => d.id === id) || views.digests?.digestsData?.find(d => d.id === id);
     if (!digest) {
         console.warn('Digest not found for printing:', id);
         return;
@@ -12756,8 +12769,16 @@ sendBarExamMessage: async () => {
                 const input = document.getElementById('bar-exam-input');
                 if (input && !input.disabled) input.focus();
             },
-            linkExistingDigestToCurrentSubject: () => {
-                const candidates = views.subject_notebook.digestsData.filter(item => !views.subject_notebook.recordLinkedToSubject(item)).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+            linkExistingDigestToCurrentSubject: async () => {
+                let allDigests = [];
+                try {
+                    allDigests = await AppDB.all('digests');
+                } catch (error) {
+                    console.error(error);
+                    alert('Could not load the Case Library. Check your connection and try again.');
+                    return;
+                }
+                const candidates = allDigests.filter(item => !views.subject_notebook.recordLinkedToSubject(item)).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
                 const content = candidates.length ? `<p class="text-sm text-slate-500 mb-3">Select master digests to display in this subject. No copies will be created.</p><div class="max-h-80 overflow-y-auto border border-slate-200 rounded-lg divide-y">${candidates.map(item => `<label class="flex items-start gap-3 p-3 hover:bg-slate-50 cursor-pointer"><input type="checkbox" name="existing-digest-link" value="${item.id}" class="mt-1"><span><b class="text-sm text-slate-800">${Security.escapeHTML(item.title || 'Untitled Case')}</b><span class="block text-xs text-slate-500 mt-1">${Security.escapeHTML(item.subject || item.topic || 'Uncategorized')}</span></span></label>`).join('')}</div>` : '<div class="text-center py-8 text-slate-400">All available digests are already linked to this subject.</div>';
                 Modal.show({
                     title: '<i class="fas fa-link text-blue-600"></i> Link Existing Digests',
@@ -12786,8 +12807,14 @@ sendBarExamMessage: async () => {
                     }
                 });
             },
-            editLinkedDoctrine: (id) => {
-                const item = views.subject_notebook.doctrinesData.find(record => record.id === id);
+            editLinkedDoctrine: async (id) => {
+                let item = views.subject_notebook.doctrinesData.find(record => record.id === id);
+                if (!item) {
+                    try {
+                        const snapshot = await AppDB.get('doctrines', id);
+                        if (snapshot.exists()) item = { id: snapshot.id, ...snapshot.data() };
+                    } catch (_) {}
+                }
                 if (!item) return;
                 Modal.show({
                     title: '<i class="fas fa-pen text-blue-600"></i> Edit Master Doctrine',
@@ -12801,8 +12828,16 @@ sendBarExamMessage: async () => {
                     }
                 });
             },
-            linkExistingDoctrineToCurrentSubject: () => {
-                const candidates = views.subject_notebook.doctrinesData.filter(item => !views.subject_notebook.recordLinkedToSubject(item)).sort((a, b) => (a.article || '').localeCompare(b.article || ''));
+            linkExistingDoctrineToCurrentSubject: async () => {
+                let allDoctrines = [];
+                try {
+                    allDoctrines = await AppDB.all('doctrines');
+                } catch (error) {
+                    console.error(error);
+                    alert('Could not load the Doctrine Library. Check your connection and try again.');
+                    return;
+                }
+                const candidates = allDoctrines.filter(item => !views.subject_notebook.recordLinkedToSubject(item)).sort((a, b) => (a.article || '').localeCompare(b.article || ''));
                 const content = candidates.length ? `<p class="text-sm text-slate-500 mb-3">Select master doctrines to display in this subject. No duplicate entries will be created.</p><div class="max-h-80 overflow-y-auto border border-slate-200 rounded-lg divide-y">${candidates.map(item => `<label class="flex items-start gap-3 p-3 hover:bg-slate-50 cursor-pointer"><input type="checkbox" name="existing-doctrine-link" value="${item.id}" class="mt-1"><span><b class="text-sm text-slate-800">${Security.escapeHTML(item.article || item.topic || 'General')}</b><span class="block text-xs text-slate-500 mt-1">${Security.escapeHTML(item.caseTitle || item.doctrine || 'No case specified')}</span></span></label>`).join('')}</div>` : '<div class="text-center py-8 text-slate-400">All available doctrines are already linked to this subject.</div>';
                 Modal.show({
                     title: '<i class="fas fa-link text-blue-600"></i> Link Existing Doctrines',
@@ -12819,18 +12854,16 @@ sendBarExamMessage: async () => {
             },
             addNote: (subjectId, presetSection = 'class_notes') => {
                 const sectionOptions = DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard').map(section => `<option value="${section.id}" ${section.id === presetSection ? 'selected' : ''}>${Security.escapeHTML(section.label)}</option>`).join('');
-                const defaultTemplate = presetSection === 'master_outline' ? 'master_reviewer' : 'blank';
-                const defaultTitle = presetSection === 'master_outline' ? `${views.subject_notebook.subjectName || 'Subject'} — Master Reviewer` : '';
                 const templateOptions = [
                     ['blank', 'Blank Page'],
                     ['class_note', 'Class Note'],
                     ['codal_note', 'Codal Note'],
                     ['case_digest', 'Case Digest'],
-                    ['master_reviewer', 'Subject Master Reviewer']
-                    ].map(([value, label]) => `<option value="${value}" ${value === defaultTemplate ? 'selected' : ''}>${label}</option>`).join('');
+                    ['recitation', 'Recitation']
+                ].map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
                 Modal.show({
                     title: '<i class="fas fa-file-alt text-blue-600"></i> New Notebook Page',
-                    content: `<div><label class="block text-sm font-medium text-slate-700 mb-1">Page Title</label><input type="text" id="note-title" class="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" value="${Security.escapeHTML(defaultTitle)}" placeholder="e.g., Class 01 — Sources of Obligations"></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Notebook Section</label><select id="note-section" class="w-full p-2 border border-slate-300 rounded-lg outline-none">${sectionOptions}</select></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Page Template</label><select id="note-template" class="w-full p-2 border border-slate-300 rounded-lg outline-none">${templateOptions}</select></div>${presetSection === 'master_outline' ? `<div class="mt-3 p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-800"><i class="fas fa-circle-info mr-1"></i>This creates a structured blank reviewer. Use <strong>Generate from Materials</strong> to compile existing subject content automatically.</div>` : ''}`,
+                    content: `<div><label class="block text-sm font-medium text-slate-700 mb-1">Page Title</label><input type="text" id="note-title" class="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" placeholder="e.g., Article 1156 — Obligations"></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Notebook Section</label><select id="note-section" class="w-full p-2 border border-slate-300 rounded-lg outline-none">${sectionOptions}</select></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Page Template</label><select id="note-template" class="w-full p-2 border border-slate-300 rounded-lg outline-none">${templateOptions}</select></div>`,
                     onSubmit: async () => {
                         const title = document.getElementById('note-title').value.trim() || 'Untitled Page';
                         const sectionId = document.getElementById('note-section').value;
@@ -12838,6 +12871,10 @@ sendBarExamMessage: async () => {
                         await AppDB.add('notes', { semesterId: AppState.activeSemesterId || null, subjectId, sectionId, noteType, title, content: NOTE_TEMPLATES[noteType] || '', created: serverTimestamp(), updated: serverTimestamp() });
                     }
                 });
+            },
+            openGeneratedReviewer: () => {
+                const note = views.subject_notebook.generatedReviewer ? views.subject_notebook.generatedReviewer() : null;
+                if (note) window.appHandlers.openNote(note.id, note.title, note.content, null);
             },
 
            generateMasterReviewer: async (subjectId) => {
@@ -13252,7 +13289,6 @@ sendBarExamMessage: async () => {
                 window.appHandlers.closeNotebookPages();
                 views.subject_notebook.activeNoteId = noteId;
                 views.subject_notebook.activePanel = 'notes';
-                views.subject_notebook.refreshTabStyles();
                 document.querySelectorAll('#notebook-pages-list button').forEach(b => { b.classList.remove('bg-blue-50', 'text-blue-700', 'border-l-blue-600'); b.classList.add('text-slate-600', 'border-l-transparent'); });
                 if(btnElement) { btnElement.classList.remove('text-slate-600', 'border-l-transparent'); btnElement.classList.add('bg-blue-50', 'text-blue-700', 'border-l-blue-600'); }
                 
@@ -14276,7 +14312,7 @@ await AppDB.add('digests', digestData);
             printAllSubjectCaseDoctrines: () => {
                 const notebook = views.subject_notebook;
                 if (!notebook || !notebook.subjectId) {
-                    alert('Open a Subject Notebook first, then open its Case Digests tab.');
+                    alert('Open a Subject Notebook first, then open Case Digests from the Overview.');
                     return;
                 }
 
