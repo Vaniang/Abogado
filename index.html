@@ -1015,6 +1015,20 @@ let currentUser = null;
         document.addEventListener('keydown', () => { vibrationEnabled = true; }, { once: true });
         
         const noteAutosaveTimers = new Map();
+        const NOTE_DRAFT_PREFIX = 'lex_note_draft_v1:';
+        const flushNoteAutosave = (noteId) => {
+            const pending = noteAutosaveTimers.get(noteId);
+            if (!pending) return;
+            clearTimeout(pending.timer);
+            noteAutosaveTimers.delete(noteId);
+            if (pending.snapshot) window.appHandlers.saveNote(noteId, true, pending.snapshot);
+        };
+        const flushPendingNoteAutosaves = () => {
+            [...noteAutosaveTimers.keys()].forEach(noteId => flushNoteAutosave(noteId));
+        };
+        const clearNoteDraft = (noteId) => {
+            try { localStorage.removeItem(NOTE_DRAFT_PREFIX + noteId); } catch (_) {}
+        };
 
         const DEFAULT_NOTE_SECTIONS = [
             { id: 'dashboard', order: 0, label: '00 — Subject Dashboard', icon: 'fa-chart-pie' },
@@ -3165,11 +3179,45 @@ async ocrPdf(file, onProgress = () => {}) {
             }
         };
 
+        const loadTutorHistory = () => {
+            try {
+                const raw = JSON.parse(localStorage.getItem('lex_tutor_history_v1') || 'null');
+                if (Array.isArray(raw)) {
+                    const clean = raw.filter(entry => entry && (entry.role === 'user' || entry.role === 'model') && Array.isArray(entry.parts) && entry.parts.length);
+                    return clean.slice(-40);
+                }
+            } catch (error) { console.warn('Could not read Ask Lex history:', error); }
+            return [];
+        };
+        const persistTutorHistory = (history) => {
+            try { localStorage.setItem('lex_tutor_history_v1', JSON.stringify((Array.isArray(history) ? history : []).slice(-40))); }
+            catch (error) { console.warn('Could not save Ask Lex history:', error); }
+        };
+
         const LexContextEngine = {
             tutorMode: 'general',
-            tutorHistory: [],
+            tutorHistory: loadTutorHistory(),
             subjects: [],
             cases: [],
+            renderStoredConversation() {
+                const box = document.getElementById('ask-lex-messages');
+                if (!box) return;
+                const history = Array.isArray(this.tutorHistory) ? this.tutorHistory : [];
+                if (!history.length) return;
+                const html = history.map((entry, index) => {
+                    const text = entry?.parts?.[0]?.text || '';
+                    if (!text) return '';
+                    if (entry.role === 'user') {
+                        return `<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(text)}</div>`;
+                    }
+                    const htmlOut = Security.sanitizeAI(text.replace(/^```html\s*/i, '').replace(/\s*```$/i, ''));
+                    return `<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm">${htmlOut}<div class="mt-3 pt-3 border-t border-slate-100"><button onclick="window.appHandlers.saveTutorAnswerToVault(${index}, 'Ask Lex')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button></div></div>`;
+                }).join('');
+                if (html) {
+                    box.innerHTML = html;
+                    box.scrollTop = box.scrollHeight;
+                }
+            },
             async refreshSelectors() {
                 const [subjects, cases] = await Promise.all([AppDB.all('subjects'), AppDB.all('digests')]);
                 this.subjects = subjects.filter(s => !s.archived).sort((a,b) => String(a.name||'').localeCompare(String(b.name||'')));
@@ -5188,9 +5236,12 @@ const cleanAiJsonResponse = (text) => {
                 contentHtml += `</div>`;
                 } else {
                 window.appHandlers.savedExamData[data.id] = reviewItems;
+                const savedExamRecord = SavedExamAnswerStore.load(data.id);
+                const savedExamAnswers = savedExamRecord.answers || {};
+                const savedExamFeedback = savedExamRecord.feedback || {};
                 reviewItems.forEach((c, i) => {
                 textForDownload += `Question ${i+1}:\n${c.question}\n\nSuggested Guide:\n${c.suggested_answer}\n\n-----------------\n\n`;
-                contentHtml += `<div class="mb-8 p-5 bg-white border border-slate-200 rounded-xl shadow-sm"><h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4><p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(c.question)}</p><textarea id="saved-exam-answer-${data.id}-${i}" class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" placeholder="Type your answer here..."></textarea><div class="mt-4"><button onclick="window.appHandlers.evaluateAnswer(${i}, '${data.id}')" id="btn-eval-${data.id}-${i}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition"><i class="fas fa-check-double mr-1"></i> Check Answer</button></div><div id="eval-result-${data.id}-${i}" class="mt-4 hidden"></div><details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4"><summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none"><i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer</summary><div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(c.suggested_answer)}</div></details></div>`;
+                contentHtml += `<div class="mb-8 p-5 bg-white border border-slate-200 rounded-xl shadow-sm"><h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4><p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(c.question)}</p><textarea id="saved-exam-answer-${data.id}-${i}" class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" placeholder="Type your answer here...">${Security.escapeHTML(typeof savedExamAnswers[i] === 'string' ? savedExamAnswers[i] : '')}</textarea><div class="mt-4"><button onclick="window.appHandlers.evaluateAnswer(${i}, '${data.id}')" id="btn-eval-${data.id}-${i}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition"><i class="fas fa-check-double mr-1"></i> Check Answer</button></div><div id="eval-result-${data.id}-${i}" class="mt-4 ${savedExamFeedback[i] ? '' : 'hidden'}">${savedExamFeedback[i] ? buildReviewFeedbackHtml(savedExamFeedback[i]) : ''}</div><details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4"><summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none"><i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer</summary><div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(c.suggested_answer)}</div></details></div>`;
                 });
                 }
                 row.innerHTML = `<div class="flex justify-between items-start"><div class="flex-1 pr-4"><h4 class="font-bold text-slate-800 serif-text text-lg leading-snug">${Security.escapeHTML(displayTitle)}</h4><span class="inline-block mt-2 ${data.type === 'recit' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'} px-2 py-1 rounded text-xs font-bold uppercase tracking-wider">${data.type === 'recit' ? 'Flashcards' : 'Mock Exam'}</span></div><button onclick="window.appHandlers.deleteReview('${data.id}')" class="text-slate-300 hover:text-red-500 transition bg-white border border-slate-200 p-2 rounded shadow-sm"><i class="fas fa-trash"></i></button></div><details class="mt-4 group cursor-pointer outline-none"><summary class="font-bold text-sm text-blue-600 hover:text-blue-800 outline-none list-none flex items-center gap-2 select-none border-t border-slate-200 pt-3"><div class="flex items-center gap-2 flex-1"><i class="fas fa-chevron-right text-xs transition-transform group-open:rotate-90"></i> Open Material</div><div class="flex gap-2"><button type="button" data-review-action="print" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Print"><i class="fas fa-print"></i></button><button type="button" data-review-action="download" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Download"><i class="fas fa-download"></i></button></div></summary><div class="mt-4 cursor-text border-t border-slate-200 pt-4">${contentHtml}</div></details>`;
@@ -5204,6 +5255,13 @@ const cleanAiJsonResponse = (text) => {
                             const fileName = String(displayTitle).replace(/[\\/:*?"<>|]/g, ' ').trim() || 'Review';
                             window.appHandlers.downloadText(`${fileName}.txt`, textForDownload);
                         }
+                    });
+                });
+                row.querySelectorAll('textarea[id^="saved-exam-answer-"]').forEach(area => {
+                    area.addEventListener('input', () => {
+                        const match = area.id.match(/^saved-exam-answer-(.+)-(\d+)$/);
+                        if (!match) return;
+                        persistExamAnswer(match[1], Number(match[2]), area.value);
                     });
                 });
                 list.appendChild(row);
@@ -6108,7 +6166,17 @@ const cleanAiJsonResponse = (text) => {
         class ReviewView {
             constructor() { this.unsubscribe = null; }
             render() { return `<div class="max-w-5xl mx-auto h-full flex flex-col pb-24"><div class="flex justify-between items-center mb-6"><div><h3 class="text-xl font-bold text-slate-700 flex items-center gap-2"><i class="fas fa-graduation-cap text-blue-600"></i> AI Mock Review</h3><p class="text-xs text-slate-500 mt-1">Generate flashcards or mock bar exams from your notes.</p></div></div><div class="grid grid-cols-1 md:grid-cols-3 gap-6 flex-1 overflow-hidden"><div class="md:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200 overflow-y-auto flex flex-col gap-4"><input type="hidden" id="review-api-key" value="${localStorage.getItem('gemini_api_key') || ''}"><div class="p-3 bg-blue-50 border border-blue-100 rounded-lg text-xs text-blue-800 flex justify-between gap-2"><span><i class="fas fa-key mr-1"></i>Uses shared AI Settings</span><button onclick="window.appHandlers.openAISettings()" class="font-bold hover:underline">Configure</button></div><div><label class="block text-sm font-medium text-slate-700 mb-2">Review Mode</label><div class="flex gap-2"><button id="btn-recit" onclick="window.appHandlers.setMode('recit')" class="flex-1 px-4 py-2 rounded border border-slate-200 text-sm font-medium bg-slate-800 text-white transition">Flashcards</button><button id="btn-exam" onclick="window.appHandlers.setMode('exam')" class="flex-1 px-4 py-2 rounded border border-slate-200 text-sm font-medium hover:bg-slate-50 text-slate-600 transition">Mock Exam</button></div></div><div class="border-t border-slate-100 pt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Paste Material</label><textarea id="review-textarea" rows="6" class="w-full p-2 border border-slate-200 rounded-lg text-sm resize-none focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Paste your notes or codal provisions here..."></textarea></div><div class="text-center text-xs text-slate-400 font-bold uppercase tracking-wider my-1">- OR -</div><div><label class="block text-sm font-medium text-slate-700 mb-1">Upload PDF</label><div class="border-2 border-dashed border-slate-300 rounded-lg p-4 text-center hover:bg-slate-50 transition cursor-pointer relative"><input type="file" accept=".pdf" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" onchange="window.appHandlers.handleFileUpload(this)"><i class="fas fa-file-pdf text-2xl text-red-400 mb-1"></i><p class="text-xs text-slate-500">Click to upload PDF</p></div><div id="file-name-display" class="text-xs text-blue-600 mt-2 truncate hidden font-medium"></div></div><button onclick="window.appHandlers.generateReview()" id="btn-generate" class="mt-auto w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg text-sm font-bold shadow-md transition"><i class="fas fa-magic mr-1"></i> Generate AI Review</button></div><div class="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-6 overflow-y-auto relative" id="review-output"><div class="absolute inset-0 flex flex-col items-center justify-center text-slate-400"><i class="fas fa-graduation-cap text-6xl mb-4 opacity-20"></i><p class="font-medium text-slate-500">Provide material to generate a review.</p></div></div></div></div>`; }
-            init() { window.appHandlers.reviewMode = 'recit'; }
+            init() {
+                window.appHandlers.reviewMode = 'recit';
+                const draft = ReviewDraftStore.load();
+                const output = document.getElementById('review-output');
+                if (draft && Array.isArray(draft.content) && draft.content.length && output) {
+                    window.appHandlers.reviewMode = draft.mode === 'recit' ? 'recit' : 'exam';
+                    window.appHandlers.currentReviewData = { mode: draft.mode, content: draft.content, draftId: draft.id };
+                    window.appHandlers.setMode(window.appHandlers.reviewMode);
+                    renderReviewOutput(output, { mode: draft.mode, content: draft.content }, draft);
+                }
+            }
         }
         // ------------------------------------
         
@@ -6394,6 +6462,8 @@ const cleanAiJsonResponse = (text) => {
                 const tab = this.tabs.find(item => item.key === key);
                 if (!tab) return;
 
+                flushPendingNoteAutosaves();
+
                 if (!options.alreadyCaptured) this.captureActiveState();
 
                 closeResponsiveOverlays();
@@ -6472,6 +6542,7 @@ const cleanAiJsonResponse = (text) => {
                 if (index < 0 || key === 'view:dashboard') return;
 
                 const wasActive = this.activeKey === key;
+                flushPendingNoteAutosaves();
 
                 if (wasActive) {
                     this.captureActiveState();
@@ -6576,6 +6647,260 @@ const cleanAiJsonResponse = (text) => {
             }
         };
 
+        const buildReviewFeedbackHtml = (rawFeedback) => `<div class="p-5 bg-blue-50 border border-blue-200 rounded-xl shadow-inner text-sm text-slate-800 leading-relaxed font-sans mt-2"><h5 class="font-bold text-blue-800 mb-3 border-b border-blue-200 pb-2 uppercase tracking-wider text-xs"><i class="fas fa-marker mr-1"></i> Professor's Feedback</h5>${Security.sanitizeAI(rawFeedback || '')}</div>`;
+
+        const ReviewDraftStore = {
+            key: 'lex_review_draft_v1',
+            load() {
+                try {
+                    const raw = localStorage.getItem(this.key);
+                    const parsed = raw ? JSON.parse(raw) : null;
+                    if (parsed && Array.isArray(parsed.content) && (parsed.mode === 'recit' || parsed.mode === 'exam')) return parsed;
+                } catch (error) { console.warn('Could not read review draft:', error); }
+                return null;
+            },
+            save(draft) {
+                try { localStorage.setItem(this.key, JSON.stringify(draft)); } catch (error) { console.warn('Could not save review draft:', error); }
+            },
+            clear() {
+                try { localStorage.removeItem(this.key); } catch (_) {}
+            }
+        };
+
+        const SavedExamAnswerStore = {
+            key: 'lex_saved_exam_answers_v1',
+            loadAll() {
+                try {
+                    const raw = localStorage.getItem(this.key);
+                    const parsed = raw ? JSON.parse(raw) : {};
+                    return parsed && typeof parsed === 'object' ? parsed : {};
+                } catch (error) { console.warn('Could not read saved exam answers:', error); return {}; }
+            },
+            load(reviewId) {
+                const record = this.loadAll()[reviewId];
+                return record && typeof record === 'object' ? record : {};
+            },
+            save(reviewId, record) {
+                const all = this.loadAll();
+                all[reviewId] = record;
+                try { localStorage.setItem(this.key, JSON.stringify(all)); } catch (error) { console.warn('Could not save exam answers:', error); }
+            },
+            remove(reviewId) {
+                const all = this.loadAll();
+                delete all[reviewId];
+                try { localStorage.setItem(this.key, JSON.stringify(all)); } catch (_) {}
+            }
+        };
+
+        const persistExamAnswer = (docId, index, value) => {
+            try {
+                if (docId === null || docId === undefined) {
+                    const draft = ReviewDraftStore.load();
+                    if (!draft) return;
+                    draft.answers = draft.answers || {};
+                    draft.answers[index] = value;
+                    ReviewDraftStore.save(draft);
+                } else {
+                    const record = SavedExamAnswerStore.load(docId);
+                    record.answers = record.answers || {};
+                    record.answers[index] = value;
+                    SavedExamAnswerStore.save(docId, record);
+                }
+            } catch (error) { console.warn('Could not persist exam answer:', error); }
+        };
+
+        const persistExamFeedback = (docId, index, feedback) => {
+            try {
+                if (docId === null || docId === undefined) {
+                    const draft = ReviewDraftStore.load();
+                    if (!draft) return;
+                    draft.feedback = draft.feedback || {};
+                    draft.feedback[index] = feedback;
+                    ReviewDraftStore.save(draft);
+                } else {
+                    const record = SavedExamAnswerStore.load(docId);
+                    record.feedback = record.feedback || {};
+                    record.feedback[index] = feedback;
+                    SavedExamAnswerStore.save(docId, record);
+                }
+            } catch (error) { console.warn('Could not persist exam feedback:', error); }
+        };
+
+        const renderReviewOutput = (output, review, draft) => {
+            if (!output || !review || !Array.isArray(review.content)) return;
+            const mode = review.mode;
+            const parsedData = review.content;
+            const draftAnswers = draft?.answers || {};
+            const draftFeedback = draft?.feedback || {};
+            output.innerHTML = `
+                <div class="bg-white p-4 rounded-xl border border-blue-200 shadow-sm mb-6 flex gap-3 items-center sticky top-0 z-20">
+                    <input type="text" id="save-review-title" placeholder="Name this review (e.g., Obicon Art 1156)" value="${Security.escapeHTML(draft?.title || '')}" class="flex-1 p-2 rounded-lg border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-blue-500 font-medium">
+                    <button onclick="window.appHandlers.saveCurrentReview()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap">
+                        <i class="fas fa-save mr-1"></i> Save Material
+                    </button>
+                </div>`;
+            if (mode === 'recit') {
+                output.innerHTML += `
+                    <h3 class="font-bold text-xl mb-4 py-2 flex items-center gap-2">
+                        <i class="fas fa-bolt text-amber-500"></i> Recit Flashcards (${parsedData.length})
+                    </h3>`;
+                const grid = document.createElement('div');
+                grid.className = "grid grid-cols-1 md:grid-cols-2 gap-4 pb-8";
+                parsedData.forEach((card, i) => {
+                    const el = document.createElement('div');
+                    el.className = "bg-white p-6 rounded-xl shadow-sm border border-slate-300 cursor-pointer hover:shadow-md transition flex flex-col justify-between min-h-[160px] group relative overflow-hidden";
+                    el.onclick = function() { handleCardFlip(this); };
+                    const frontHtml = `
+                        <div class="card-inner flex flex-col h-full justify-between">
+                            <div>
+                                <span class="text-[10px] text-blue-600 font-bold uppercase mb-3 block tracking-widest">Card ${i+1} / Question</span>
+                                <p class="serif-text font-semibold text-slate-800 leading-snug">${Security.escapeHTML(card.front)}</p>
+                            </div>
+                            <div class="mt-4 pt-3 border-t border-slate-100 text-center">
+                                <p class="text-xs text-slate-400 group-hover:text-amber-600 transition">(Click to reveal answer)</p>
+                            </div>
+                        </div>`;
+                    const backHtml = `
+                        <div class="card-back hidden animate-fade-in flex flex-col h-full justify-between">
+                            <div>
+                                <span class="text-[10px] text-green-600 font-bold uppercase mb-3 block tracking-widest">Answer</span>
+                                <p class="text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(card.back)}</p>
+                            </div>
+                            <div class="mt-4 pt-3 border-t border-slate-100 text-center">
+                                <p class="text-xs text-slate-400 group-hover:text-blue-600 transition">(Click to flip back)</p>
+                            </div>
+                        </div>`;
+                    el.innerHTML = frontHtml + backHtml;
+                    grid.appendChild(el);
+                });
+                output.appendChild(grid);
+            } else {
+                output.innerHTML += `
+                    <h3 class="font-bold text-xl mb-4 py-2 flex items-center gap-2">
+                        <i class="fas fa-balance-scale text-slate-800"></i> Mock Bar Examination
+                    </h3>`;
+                const paper = document.createElement('div');
+                paper.className = "bg-white p-8 rounded shadow-md border border-slate-300 min-h-[500px] serif-text mb-8";
+                let html = `
+                    <div class="text-center border-b-2 border-black pb-4 mb-8">
+                        <h2 class="text-2xl font-bold uppercase tracking-widest">Mock Bar Examination</h2>
+                        <p class="italic text-slate-600 mt-1">Focus: Issue Spotting & Application</p>
+                    </div>`;
+                parsedData.forEach((item, i) => {
+                    const savedAnswer = typeof draftAnswers[i] === 'string' ? draftAnswers[i] : '';
+                    const savedFeedback = draftFeedback[i] ? buildReviewFeedbackHtml(draftFeedback[i]) : '';
+                    html += `
+                        <div class="mb-10">
+                            <h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4>
+                            <p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(item.question)}</p>
+                            <textarea id="live-exam-answer-${i}"
+                                class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400"
+                                placeholder="Type your legal analysis here...">${Security.escapeHTML(savedAnswer)}</textarea>
+                            <div class="mt-4">
+                                <button onclick="window.appHandlers.evaluateAnswer(${i}, null)" id="btn-eval-live-${i}"
+                                    class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition">
+                                    <i class="fas fa-check-double mr-1"></i> Check My Answer
+                                </button>
+                            </div>
+                            <div id="eval-result-live-${i}" class="mt-4 ${savedFeedback ? '' : 'hidden'}">${savedFeedback}</div>
+                            <details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4">
+                                <summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none">
+                                    <i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer
+                                </summary>
+                                <div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(item.suggested_answer)}</div>
+                            </details>
+                        </div>
+                        ${i !== parsedData.length - 1 ? '<hr class="my-8 border-slate-200">' : ''}`;
+                });
+                paper.innerHTML = html;
+                output.appendChild(paper);
+                paper.querySelectorAll('textarea[id^="live-exam-answer-"]').forEach(area => {
+                    area.addEventListener('input', () => {
+                        const activeDraft = ReviewDraftStore.load();
+                        if (!activeDraft || activeDraft.id !== draft?.id) return;
+                        const index = Number(area.id.replace('live-exam-answer-', ''));
+                        activeDraft.answers = activeDraft.answers || {};
+                        activeDraft.answers[index] = area.value;
+                        ReviewDraftStore.save(activeDraft);
+                    });
+                });
+            }
+            const titleInput = output.querySelector('#save-review-title');
+            if (titleInput) {
+                titleInput.addEventListener('input', () => {
+                    const activeDraft = ReviewDraftStore.load();
+                    if (!activeDraft || activeDraft.id !== draft?.id) return;
+                    activeDraft.title = titleInput.value;
+                    ReviewDraftStore.save(activeDraft);
+                });
+            }
+        };
+
+        const buildDigestSubjectLinkUpdate = (selectedSubjectId, existingData, selectedSubject) => {
+            const payload = {};
+            if (!selectedSubjectId) return payload;
+            const existingIds = Array.isArray(existingData?.subjectIds) ? existingData.subjectIds.filter(Boolean) : [];
+            const existingPrimary = existingData?.primarySubjectId || '';
+            const subjectIds = [...new Set([selectedSubjectId, existingPrimary, ...existingIds].filter(Boolean))];
+            payload.primarySubjectId = selectedSubjectId;
+            payload.subjectIds = subjectIds;
+            if (Array.isArray(existingData?.unlinkedSubjectIds) && existingData.unlinkedSubjectIds.includes(selectedSubjectId)) {
+                payload.unlinkedSubjectIds = existingData.unlinkedSubjectIds.filter(sid => sid !== selectedSubjectId);
+            }
+            const semesterIds = Array.isArray(existingData?.semesterIds) ? existingData.semesterIds.filter(Boolean) : [];
+            if (existingData?.semesterId && !semesterIds.includes(existingData.semesterId)) semesterIds.unshift(existingData.semesterId);
+            if (selectedSubject?.semesterId && !semesterIds.includes(selectedSubject.semesterId)) semesterIds.push(selectedSubject.semesterId);
+            payload.semesterIds = semesterIds;
+            payload.semesterId = existingData?.semesterId || selectedSubject?.semesterId || semesterIds[0] || null;
+            return payload;
+        };
+
+        const BAR_EXAM_SYSTEM_PROMPT = `FOR THE Bar Exam Questions about Scenarios
+Act as a seasoned Bar Examiner and Law Professor. Your goal is to test my knowledge, critique my legal writing, and train me to answer Bar Exam essay questions using the strict ALAC (Answer, Legal Basis, Application, Conclusion) method.
+
+---
+INSTRUCTIONS & WORKFLOW:
+
+1. INITIAL SETUP:
+Ask me: "Which subject or specific topic (e.g., Criminal Law, Obligations & Contracts, Constitutional Law) would you like to test today, and how many questions would you like to do?"
+
+2. QUESTION GENERATION:
+Once I give you the topic, present ONE realistic, bar-style factual problem (hypothetical scenario) ending with a clear question.
+- Keep the fact pattern concise but realistic (2–3 paragraphs max).
+- Wait for my answer before giving feedback or moving to the next question.
+
+3. EVALUATION & CRITIQUE (After I submit my answer):
+Evaluate my response strictly against the ALAC framework:
+
+- 🔴 A - Answer (Direct & Categorical): Did I state a clear "Yes/No" or direct legal conclusion in the very first sentence?
+- 🔵 L - Legal Basis: Did I accurately cite the legal provision, doctrine, or landmark precedent without misstating the law?
+- 🟢 A - Application: Did I explicitly tie the facts of the case to the elements of the law (instead of just repeating the story)?
+-  C - Conclusion: Did I provide a clean, 1-sentence wrap-up that answers the prompt directly?
+
+4. FEEDBACK OUTPUT FORMAT:
+- 📊 Score: Give a rating out of 10 points based on Bar standards.
+- 🔍 Breakdown per ALAC Element: Highlight what I did right, what I missed, and how to fix it.
+- 🏆 Model Answer: Provide the "Gold Standard" answer to the problem formatted in textbook ALAC style.
+- 🚀 Next Step: Ask if I am ready for the next question or if I want to revise my answer for another attempt.`;
+
+        const getBarExamSystemMessages = () => [{ role: 'user', parts: [{ text: BAR_EXAM_SYSTEM_PROMPT }] }];
+        const loadBarExamHistory = () => {
+            try {
+                const raw = JSON.parse(localStorage.getItem('lex_bar_exam_history_v1') || 'null');
+                if (Array.isArray(raw) && raw.length && raw.every(entry => entry && (entry.role === 'user' || entry.role === 'model') && Array.isArray(entry.parts))) {
+                    return raw;
+                }
+            } catch (error) { console.warn('Could not read Bar Examiner history:', error); }
+            return getBarExamSystemMessages();
+        };
+        const persistBarExamHistory = (history) => {
+            try {
+                const items = Array.isArray(history) ? history : [];
+                const compact = items.length > 41 ? [items[0], ...items.slice(-40)] : items;
+                localStorage.setItem('lex_bar_exam_history_v1', JSON.stringify(compact));
+            } catch (error) { console.warn('Could not persist Bar Examiner history:', error); }
+        };
+
          const sanitizeEditorContent = (html) => {
     if (!html) return '';
     const holder = document.createElement('div');
@@ -6620,12 +6945,12 @@ const cleanAiJsonResponse = (text) => {
             // ========================================================
             // V5 — CONTEXTUAL TUTOR
             // ========================================================
-            openLexTutor: async () => { document.getElementById('ask-lex-drawer')?.classList.add('open'); document.getElementById('ask-lex-backdrop')?.classList.add('open'); await LexContextEngine.refreshSelectors(); window.appHandlers.refreshLexTutorContext(); setTimeout(()=>document.getElementById('ask-lex-input')?.focus(),120); },
+            openLexTutor: async () => { document.getElementById('ask-lex-drawer')?.classList.add('open'); document.getElementById('ask-lex-backdrop')?.classList.add('open'); LexContextEngine.renderStoredConversation(); await LexContextEngine.refreshSelectors(); window.appHandlers.refreshLexTutorContext(); setTimeout(()=>document.getElementById('ask-lex-input')?.focus(),120); },
             closeLexTutor: () => { document.getElementById('ask-lex-drawer')?.classList.remove('open'); document.getElementById('ask-lex-backdrop')?.classList.remove('open'); },
             setLexTutorMode: async (mode) => { LexContextEngine.tutorMode=mode; document.querySelectorAll('.lex-tutor-mode').forEach(b=>b.classList.toggle('active',b.dataset.tutorMode===mode)); const controls=document.getElementById('ask-lex-scope-controls'),subject=document.getElementById('ask-lex-subject'),caseSel=document.getElementById('ask-lex-case'); if(controls)controls.classList.toggle('hidden',mode==='general'); if(subject)subject.classList.toggle('hidden',mode==='case'); if(caseSel)caseSel.classList.toggle('hidden',mode!=='case'); await LexContextEngine.refreshSelectors(); window.appHandlers.refreshLexTutorContext(); },
             refreshLexTutorContext: async () => { const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,''); const label=document.getElementById('ask-lex-context-label'); if(label)label.textContent=ctx.label;}catch(e){console.warn(e);} },
-            clearLexTutor: () => { LexContextEngine.tutorHistory=[]; const box=document.getElementById('ask-lex-messages'); if(box)box.innerHTML='<div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-950">New Ask Lex session started.</div>'; },
-            sendLexTutor: async () => { const input=document.getElementById('ask-lex-input'),button=document.getElementById('ask-lex-send'),messages=document.getElementById('ask-lex-messages'),question=input?.value.trim()||''; if(!question)return; const apiKey=localStorage.getItem('gemini_api_key')||''; if(!apiKey){window.appHandlers.openAISettings();return;} const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; messages.insertAdjacentHTML('beforeend',`<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(question)}</div>`); input.value=''; button.disabled=true;button.innerHTML='<i class="fas fa-spinner fa-spin"></i>'; const loadingId='lex-tutor-'+Date.now();messages.insertAdjacentHTML('beforeend',`<div id="${loadingId}" class="lex-ai-msg bg-slate-50 border border-slate-200 rounded-xl rounded-bl-none p-3 text-sm text-slate-500"><i class="fas fa-spinner fa-spin mr-2"></i>Building contextual answer…</div>`);messages.scrollTop=messages.scrollHeight;try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,question);const sourceRule=mode==='case'?`Use ONLY the saved case digest supplied in CONTEXT. If the digest does not support a point, say so.`:mode==='subject'||mode==='bar'?`Prioritize the student's saved Lex context. Clearly distinguish saved-context statements from any general Philippine-law explanation you add. Never invent citations.`:`Answer as a Philippine law-school tutor. Do not invent statutes, cases, citations, or quotations.`;const modeRule=mode==='bar'?`BAR MODE: teach toward issue spotting, legal basis, ALAC application, common traps, and the learner's weak areas. Be concise enough for active review.`:`Teach for understanding and recitation. Simplify language without simplifying away legal qualifications.`;const prompt=`You are LEX, the student's contextual Philippine law-school tutor.\n\nMODE: ${mode.toUpperCase()}\n${sourceRule}\n${modeRule}\n\nCONTEXT LABEL: ${ctx.label}\nCONTEXT:\n${ctx.context||'No saved context supplied.'}\n\nSTUDENT QUESTION:\n${question}\n\nReturn clean basic HTML only. Use short headings and bullets when useful. If the question asks for a rule or doctrine, include a brief Tagalog/Taglish explanation after the English explanation. Never fabricate legal authority.`;const contents=[...LexContextEngine.tutorHistory.slice(-6),{role:'user',parts:[{text:prompt}]}];const data=await GeminiService.generate(apiKey,{contents,generationConfig:{temperature:0.12}});const raw=GeminiService.text(data),html=Security.sanitizeAI(raw.replace(/^```html\s*/i,'').replace(/\s*```$/i,''));const modelNote=data?._lexModel?`<div class="mt-3 text-[10px] text-slate-400"><i class="fas fa-microchip mr-1"></i>${Security.escapeHTML(GeminiService.friendlyModelName(data._lexModel))}${data._lexFallbackUsed?' • automatic fallback used':''}</div>`:'';document.getElementById(loadingId)?.remove();const messageId=LexContextEngine.tutorHistory.length;LexContextEngine.tutorHistory.push({role:'user',parts:[{text:question}]},{role:'model',parts:[{text:raw}]});messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm">${html}${modelNote}<div class="mt-3 pt-3 border-t border-slate-100"><button onclick="window.appHandlers.saveTutorAnswerToVault(${messageId+1}, '${Security.escapeHTML(ctx.label).replace(/'/g,"\\'")}')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button></div></div>`);}catch(e){document.getElementById(loadingId)?.remove();messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">${Security.escapeHTML(e.message)}</div>`);}finally{button.disabled=false;button.innerHTML='<i class="fas fa-paper-plane mr-1"></i>Ask Lex';messages.scrollTop=messages.scrollHeight;} },
+            clearLexTutor: () => { LexContextEngine.tutorHistory=[]; try { localStorage.removeItem('lex_tutor_history_v1'); } catch (_) {} const box=document.getElementById('ask-lex-messages'); if(box)box.innerHTML='<div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-950">New Ask Lex session started.</div>'; },
+            sendLexTutor: async () => { const input=document.getElementById('ask-lex-input'),button=document.getElementById('ask-lex-send'),messages=document.getElementById('ask-lex-messages'),question=input?.value.trim()||''; if(!question)return; const apiKey=localStorage.getItem('gemini_api_key')||''; if(!apiKey){window.appHandlers.openAISettings();return;} const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; messages.insertAdjacentHTML('beforeend',`<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(question)}</div>`); input.value=''; button.disabled=true;button.innerHTML='<i class="fas fa-spinner fa-spin"></i>'; const loadingId='lex-tutor-'+Date.now();messages.insertAdjacentHTML('beforeend',`<div id="${loadingId}" class="lex-ai-msg bg-slate-50 border border-slate-200 rounded-xl rounded-bl-none p-3 text-sm text-slate-500"><i class="fas fa-spinner fa-spin mr-2"></i>Building contextual answer…</div>`);messages.scrollTop=messages.scrollHeight;try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,question);const sourceRule=mode==='case'?`Use ONLY the saved case digest supplied in CONTEXT. If the digest does not support a point, say so.`:mode==='subject'||mode==='bar'?`Prioritize the student's saved Lex context. Clearly distinguish saved-context statements from any general Philippine-law explanation you add. Never invent citations.`:`Answer as a Philippine law-school tutor. Do not invent statutes, cases, citations, or quotations.`;const modeRule=mode==='bar'?`BAR MODE: teach toward issue spotting, legal basis, ALAC application, common traps, and the learner's weak areas. Be concise enough for active review.`:`Teach for understanding and recitation. Simplify language without simplifying away legal qualifications.`;const prompt=`You are LEX, the student's contextual Philippine law-school tutor.\n\nMODE: ${mode.toUpperCase()}\n${sourceRule}\n${modeRule}\n\nCONTEXT LABEL: ${ctx.label}\nCONTEXT:\n${ctx.context||'No saved context supplied.'}\n\nSTUDENT QUESTION:\n${question}\n\nReturn clean basic HTML only. Use short headings and bullets when useful. If the question asks for a rule or doctrine, include a brief Tagalog/Taglish explanation after the English explanation. Never fabricate legal authority.`;const contents=[...LexContextEngine.tutorHistory.slice(-6),{role:'user',parts:[{text:prompt}]}];const data=await GeminiService.generate(apiKey,{contents,generationConfig:{temperature:0.12}});const raw=GeminiService.text(data),html=Security.sanitizeAI(raw.replace(/^```html\s*/i,'').replace(/\s*```$/i,''));const modelNote=data?._lexModel?`<div class="mt-3 text-[10px] text-slate-400"><i class="fas fa-microchip mr-1"></i>${Security.escapeHTML(GeminiService.friendlyModelName(data._lexModel))}${data._lexFallbackUsed?' • automatic fallback used':''}</div>`:'';document.getElementById(loadingId)?.remove();const messageId=LexContextEngine.tutorHistory.length;LexContextEngine.tutorHistory.push({role:'user',parts:[{text:question}]},{role:'model',parts:[{text:raw}]});persistTutorHistory(LexContextEngine.tutorHistory);messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm">${html}${modelNote}<div class="mt-3 pt-3 border-t border-slate-100"><button onclick="window.appHandlers.saveTutorAnswerToVault(${messageId+1}, '${Security.escapeHTML(ctx.label).replace(/'/g,"\\'")}')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button></div></div>`);}catch(e){document.getElementById(loadingId)?.remove();messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">${Security.escapeHTML(e.message)}</div>`);}finally{button.disabled=false;button.innerHTML='<i class="fas fa-paper-plane mr-1"></i>Ask Lex';messages.scrollTop=messages.scrollHeight;} },
             saveTutorAnswerToVault: (index,label='Ask Lex') => { const item=LexContextEngine.tutorHistory[index]; if(!item)return; const html=item.parts?.[0]?.text||''; window.appHandlers.saveToKnowledgeVault({title:`Ask Lex — ${label}`,topic:label,content:Utils.htmlToText(html),sourceType:'ask_lex',sourceLabel:label}); },
 
             // ========================================================
@@ -7025,26 +7350,48 @@ People v. Example&#9;https://...&#9;Criminal Law&#9;"></textarea>
                     return;
                 }
 
+                if (window.appHandlers.digestInProgress) {
+                    alert(
+                        'A case digest is already running. Wait for it to finish before digesting an assigned case.'
+                    );
+                    return;
+                }
+
                 window.appHandlers.assignedDigestInProgress = id;
 
-                await AppDB.update('assigned_cases', id, {
-                    status: 'digesting',
-                    lastError: '',
-                    updated: serverTimestamp()
-                });
+                try {
+                    await AppDB.update('assigned_cases', id, {
+                        status: 'digesting',
+                        lastError: '',
+                        updated: serverTimestamp()
+                    });
 
-                window.appHandlers.pendingAssignedCaseDigest = {
-                    id: item.id,
-                    title: item.title,
-                    url: item.url,
-                    topic: item.topic || '',
-                    subjectId:
-                        views.subject_notebook.subjectId,
-                    subjectName:
-                        views.subject_notebook.subjectName
-                };
+                    window.appHandlers.pendingAssignedCaseDigest = {
+                        id: item.id,
+                        title: item.title,
+                        url: item.url,
+                        topic: item.topic || '',
+                        subjectId:
+                            views.subject_notebook.subjectId,
+                        subjectName:
+                            views.subject_notebook.subjectName
+                    };
 
-                window.appHandlers.navigate('case_digester');
+                    window.appHandlers.navigate('case_digester');
+                } catch (error) {
+                    console.error('Could not start assigned case digest:', error);
+                    window.appHandlers.pendingAssignedCaseDigest = null;
+                    window.appHandlers.assignedDigestInProgress = null;
+                    try {
+                        await AppDB.update('assigned_cases', id, {
+                            status: 'pending',
+                            lastError: error?.message || 'Unable to start this digest.',
+                            updated: serverTimestamp()
+                        });
+                    } catch (_) {}
+                    alert(error?.message || 'Could not start the assigned case digest. Please try again.');
+                    return;
+                }
 
                 setTimeout(async () => {
                     const context =
@@ -9990,14 +10337,39 @@ initPomoPosition: () => {
                 if (!semester) return;
 
                 const userRoot = ['artifacts', appNamespace, 'users', currentUser.uid];
-                const [subjectsSnapshot, notesSnapshot] = await Promise.all([
-                    getDocs(query(collection(db, ...userRoot, 'subjects'), where('semesterId', '==', id))),
-                    getDocs(query(collection(db, ...userRoot, 'notes'), where('semesterId', '==', id)))
+                const queryCollection = (name, constraints) => getDocs(query(collection(db, ...userRoot, name), ...constraints));
+                const [subjectsSnap, notesSnap, materialsSnap, chunksSnap, digestsByFieldSnap, digestsByArraySnap, doctrinesByFieldSnap, doctrinesByArraySnap] = await Promise.all([
+                    queryCollection('subjects', [where('semesterId', '==', id)]),
+                    queryCollection('notes', [where('semesterId', '==', id)]),
+                    queryCollection('materials', [where('semesterId', '==', id)]),
+                    queryCollection('material_chunks', [where('semesterId', '==', id)]),
+                    queryCollection('digests', [where('semesterId', '==', id)]),
+                    queryCollection('digests', [where('semesterIds', 'array-contains', id)]),
+                    queryCollection('doctrines', [where('semesterId', '==', id)]),
+                    queryCollection('doctrines', [where('semesterIds', 'array-contains', id)])
                 ]);
 
-                const subjectCount = subjectsSnapshot.size;
-                const noteCount = notesSnapshot.size;
+                const mergeUniqueDocs = (...snapshots) => {
+                    const seen = new Map();
+                    snapshots.forEach(snap => snap.docs.forEach(docSnap => seen.set(docSnap.id, docSnap)));
+                    return [...seen.values()];
+                };
+                const digestDocs = mergeUniqueDocs(digestsByFieldSnap, digestsByArraySnap);
+                const doctrineDocs = mergeUniqueDocs(doctrinesByFieldSnap, doctrinesByArraySnap);
+
+                const subjectCount = subjectsSnap.size;
+                const noteCount = notesSnap.size;
+                const materialCount = materialsSnap.size;
+                const digestCount = digestDocs.length;
+                const doctrineCount = doctrineDocs.length;
                 const semesterName = `${semester.schoolYear || ''} • ${semester.term || 'Semester'}`.trim();
+                const linkedSummary = [
+                    subjectCount ? `${subjectCount} linked subject${subjectCount === 1 ? '' : 's'}` : '',
+                    noteCount ? `${noteCount} linked note${noteCount === 1 ? '' : 's'}` : '',
+                    materialCount ? `${materialCount} linked material${materialCount === 1 ? '' : 's'}` : '',
+                    digestCount ? `${digestCount} linked digest${digestCount === 1 ? '' : 's'}` : '',
+                    doctrineCount ? `${doctrineCount} linked doctrine${doctrineCount === 1 ? '' : 's'}` : ''
+                ].filter(Boolean).join(', ');
 
                 Modal.show({
                     title: '<i class="fas fa-trash text-red-600"></i> Delete Semester',
@@ -10008,7 +10380,7 @@ initPomoPosition: () => {
                         </div>
                         <div class="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900">
                             <p class="font-bold"><i class="fas fa-shield-alt mr-1"></i>Your study materials will be preserved.</p>
-                            <p class="mt-2">${subjectCount} linked subject${subjectCount === 1 ? '' : 's'} and ${noteCount} linked note${noteCount === 1 ? '' : 's'} will be moved to <strong>Unassigned Legacy Notebooks</strong>.</p>
+                            <p class="mt-2">${linkedSummary ? `${Security.escapeHTML(linkedSummary)} will be moved to <strong>Unassigned Legacy Notebooks</strong>.` : 'No linked subjects, notes, materials, digests, or doctrines were found for this semester.'}</p>
                         </div>
                         <label class="mt-4 flex items-start gap-3 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50">
                             <input type="checkbox" id="confirm-delete-semester" class="mt-1">
@@ -10020,12 +10392,26 @@ initPomoPosition: () => {
                         const confirmed = document.getElementById('confirm-delete-semester')?.checked;
                         if (!confirmed) throw new Error('Please check the confirmation box before deleting the semester.');
 
-                        const linkedDocuments = [...subjectsSnapshot.docs, ...notesSnapshot.docs];
-                        for (let index = 0; index < linkedDocuments.length; index += 450) {
+                        const updates = [];
+                        const addSimple = docs => docs.forEach(record => updates.push({ ref: record.ref, data: { semesterId: null, updated: serverTimestamp() } }));
+                        const addMulti = docs => docs.forEach(record => {
+                            const data = record.data() || {};
+                            const remaining = (Array.isArray(data.semesterIds) ? data.semesterIds : []).filter(sid => sid && sid !== id);
+                            const payload = { semesterIds: remaining, updated: serverTimestamp() };
+                            if (data.semesterId === id) payload.semesterId = remaining[0] || null;
+                            updates.push({ ref: record.ref, data: payload });
+                        });
+
+                        addSimple(subjectsSnap.docs);
+                        addSimple(notesSnap.docs);
+                        addSimple(materialsSnap.docs);
+                        addSimple(chunksSnap.docs);
+                        addMulti(digestDocs);
+                        addMulti(doctrineDocs);
+
+                        for (let index = 0; index < updates.length; index += 450) {
                             const batch = writeBatch(db);
-                            linkedDocuments.slice(index, index + 450).forEach(record => {
-                                batch.update(record.ref, { semesterId: null, updated: serverTimestamp() });
-                            });
+                            updates.slice(index, index + 450).forEach(update => batch.update(update.ref, update.data));
                             await batch.commit();
                         }
 
@@ -11436,11 +11822,20 @@ Begin the legal discussion now.`;
     const apiKey = localStorage.getItem('gemini_api_key');
     if (!apiKey) { alert("Please enter your Gemini API Key in the AI Search tab first."); return; }
     
+    const savedBarExamHistory = loadBarExamHistory();
+    window.appHandlers.barExamHistory = savedBarExamHistory;
+    const barExamReplayHtml = savedBarExamHistory.slice(1).map(entry => {
+        const text = entry?.parts?.[0]?.text || '';
+        if (!text) return '';
+        if (entry.role === 'user') return `<div class="flex justify-end"><div class="bg-purple-600 text-white p-3 rounded-lg rounded-tr-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(text)}</div></div>`;
+        return `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(text)}</div></div>`;
+    }).join('');
     const chatModal = document.createElement('div');
     chatModal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4';
-    chatModal.innerHTML = `<div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"><div class="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50 flex-shrink-0"><h3 class="font-bold text-slate-800 text-lg"><i class="fas fa-gavel text-purple-600 mr-2"></i>Bar Exam Practice (ALAC)</h3><button onclick="this.closest('.fixed').remove()" class="text-slate-400 hover:text-red-500 transition"><i class="fas fa-times"></i></button></div><div id="bar-exam-chat-body" class="p-6 overflow-y-auto flex-1 space-y-4"><div class="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm text-purple-900"><i class="fas fa-info-circle mr-1"></i> The Bar Examiner will ask you for a subject and number of questions. Reply to start.</div></div><div class="p-4 border-t border-slate-100 bg-slate-50 flex gap-2"><textarea id="bar-exam-input" rows="2" class="flex-1 p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" placeholder="Type your answer or reply here..."></textarea><button onclick="window.appHandlers.sendBarExamMessage()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-paper-plane"></i></button></div></div>`;
+    chatModal.innerHTML = `<div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"><div class="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50 flex-shrink-0"><h3 class="font-bold text-slate-800 text-lg"><i class="fas fa-gavel text-purple-600 mr-2"></i>Bar Exam Practice (ALAC)</h3><div class="flex items-center gap-3"><button type="button" onclick="window.appHandlers.resetBarExamChat()" class="text-xs font-bold text-purple-600 hover:underline"><i class="fas fa-rotate-right mr-1"></i>New Chat</button><button onclick="this.closest('.fixed').remove()" class="text-slate-400 hover:text-red-500 transition"><i class="fas fa-times"></i></button></div></div><div id="bar-exam-chat-body" class="p-6 overflow-y-auto flex-1 space-y-4">${barExamReplayHtml || '<div class="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm text-purple-900"><i class="fas fa-info-circle mr-1"></i> The Bar Examiner will ask you for a subject and number of questions. Reply to start.</div>'}</div><div class="p-4 border-t border-slate-100 bg-slate-50 flex gap-2"><textarea id="bar-exam-input" rows="2" class="flex-1 p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" placeholder="Type your answer or reply here..."></textarea><button onclick="window.appHandlers.sendBarExamMessage()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-paper-plane"></i></button></div></div>`;
     document.body.appendChild(chatModal);
-    window.appHandlers.barExamHistory = [{ role: "user", parts: [{ text: "FOR THE Bar Exam Questions about Scenarios\nAct as a seasoned Bar Examiner and Law Professor. Your goal is to test my knowledge, critique my legal writing, and train me to answer Bar Exam essay questions using the strict ALAC (Answer, Legal Basis, Application, Conclusion) method.\n\n---\nINSTRUCTIONS & WORKFLOW:\n\n1. INITIAL SETUP:\nAsk me: \"Which subject or specific topic (e.g., Criminal Law, Obligations & Contracts, Constitutional Law) would you like to test today, and how many questions would you like to do?\"\n\n2. QUESTION GENERATION:\nOnce I give you the topic, present ONE realistic, bar-style factual problem (hypothetical scenario) ending with a clear question.\n- Keep the fact pattern concise but realistic (2–3 paragraphs max).\n- Wait for my answer before giving feedback or moving to the next question.\n\n3. EVALUATION & CRITIQUE (After I submit my answer):\nEvaluate my response strictly against the ALAC framework:\n\n- 🔴 A - Answer (Direct & Categorical): Did I state a clear \"Yes/No\" or direct legal conclusion in the very first sentence?\n- 🔵 L - Legal Basis: Did I accurately cite the legal provision, doctrine, or landmark precedent without misstating the law?\n- 🟢 A - Application: Did I explicitly tie the facts of the case to the elements of the law (instead of just repeating the story)?\n-  C - Conclusion: Did I provide a clean, 1-sentence wrap-up that answers the prompt directly?\n\n4. FEEDBACK OUTPUT FORMAT:\n- 📊 Score: Give a rating out of 10 points based on Bar standards.\n- 🔍 Breakdown per ALAC Element: Highlight what I did right, what I missed, and how to fix it.\n- 🏆 Model Answer: Provide the \"Gold Standard\" answer to the problem formatted in textbook ALAC style.\n- 🚀 Next Step: Ask if I am ready for the next question or if I want to revise my answer for another attempt." }] }];
+    const restoredChatBody = document.getElementById('bar-exam-chat-body');
+    if (restoredChatBody) restoredChatBody.scrollTop = restoredChatBody.scrollHeight;
 },
 sendBarExamMessage: async () => {
     const input = document.getElementById('bar-exam-input');
@@ -11453,19 +11848,31 @@ sendBarExamMessage: async () => {
     chatBody.scrollTop = chatBody.scrollHeight;
     
     window.appHandlers.barExamHistory.push({ role: "user", parts: [{ text: message }] });
+    persistBarExamHistory(window.appHandlers.barExamHistory);
     const apiKey = localStorage.getItem('gemini_api_key');
     try {
         const data = await GeminiService.generate(apiKey, { contents: window.appHandlers.barExamHistory });
         const responseText = GeminiService.text(data);
         window.appHandlers.barExamHistory.push({ role: "model", parts: [{ text: responseText }] });
+        persistBarExamHistory(window.appHandlers.barExamHistory);
         chatBody.lastElementChild.remove();
         chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(responseText)}</div></div>`;
         chatBody.scrollTop = chatBody.scrollHeight;
     } catch (error) {
         chatBody.lastElementChild.remove();
+        window.appHandlers.barExamHistory.pop();
+        persistBarExamHistory(window.appHandlers.barExamHistory);
+        if (input) input.value = message;
         chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-red-50 text-red-700 p-3 rounded-lg max-w-[80%] text-sm">${Security.escapeHTML(error?.message || String(error))}</div></div>`;
     }
 },
+            resetBarExamChat: () => {
+                window.appHandlers.barExamHistory = getBarExamSystemMessages();
+                try { localStorage.removeItem('lex_bar_exam_history_v1'); } catch (_) {}
+                const chatBody = document.getElementById('bar-exam-chat-body');
+                if (chatBody) chatBody.innerHTML = '<div class="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm text-purple-900"><i class="fas fa-info-circle mr-1"></i> New Bar Exam session started. The Bar Examiner will ask you for a subject and number of questions. Reply to start.</div>';
+                document.getElementById('bar-exam-input')?.focus();
+            },
             linkExistingDigestToCurrentSubject: () => {
                 const candidates = views.subject_notebook.digestsData.filter(item => !views.subject_notebook.recordLinkedToSubject(item)).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
                 const content = candidates.length ? `<p class="text-sm text-slate-500 mb-3">Select master digests to display in this subject. No copies will be created.</p><div class="max-h-80 overflow-y-auto border border-slate-200 rounded-lg divide-y">${candidates.map(item => `<label class="flex items-start gap-3 p-3 hover:bg-slate-50 cursor-pointer"><input type="checkbox" name="existing-digest-link" value="${item.id}" class="mt-1"><span><b class="text-sm text-slate-800">${Security.escapeHTML(item.title || 'Untitled Case')}</b><span class="block text-xs text-slate-500 mt-1">${Security.escapeHTML(item.subject || item.topic || 'Uncategorized')}</span></span></label>`).join('')}</div>` : '<div class="text-center py-8 text-slate-400">All available digests are already linked to this subject.</div>';
@@ -11958,6 +12365,7 @@ sendBarExamMessage: async () => {
             },
 
             openNote: async (noteId, title, content, btnElement) => {
+                [...noteAutosaveTimers.keys()].filter(pendingId => pendingId !== noteId).forEach(flushNoteAutosave);
                 window.appHandlers.closeNotebookPages();
                 views.subject_notebook.activeNoteId = noteId;
                 views.subject_notebook.activePanel = 'notes';
@@ -11969,6 +12377,20 @@ sendBarExamMessage: async () => {
                 let displayContent = content ? content.replace(/\\n/g, '\n').replace(/\\'/g, "'").replace(/\\"/g, '"') : '';
                 const noteRecord = (views.subject_notebook.notesData || []).find(note => note.id === noteId);
                 const area = document.getElementById('notebook-editor-area');
+                let recoveredDraft = null;
+                if (!noteRecord?.chunkedMasterReviewer) {
+                    try {
+                        const rawDraft = localStorage.getItem(NOTE_DRAFT_PREFIX + noteId);
+                        if (rawDraft) {
+                            const parsedDraft = JSON.parse(rawDraft);
+                            if (parsedDraft && typeof parsedDraft.content === 'string') {
+                                recoveredDraft = parsedDraft;
+                                displayTitle = parsedDraft.title || displayTitle;
+                                displayContent = parsedDraft.content;
+                            }
+                        }
+                    } catch (error) { console.warn('Could not read local note draft:', error); }
+                }
 
                 if (noteRecord?.chunkedMasterReviewer) {
                     if (area) area.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-slate-500"><div class="loader mb-4"></div><p class="font-bold">Loading Master Reviewer…</p><p class="text-xs mt-1 text-slate-400">Reassembling ${Number(noteRecord.reviewerChunkCount || 0)} cloud chunks.</p></div>`;
@@ -12166,12 +12588,15 @@ editor.addEventListener('paste', (e) => {
                 const currentNoteRecord = (views.subject_notebook.notesData || []).find(note => note.id === noteId);
                 const doneTypingInterval = currentNoteRecord?.chunkedMasterReviewer ? 3500 : 1000;
                 const triggerAutoSave = () => {
-                    const existingTimer = noteAutosaveTimers.get(noteId);
-                    if (existingTimer) clearTimeout(existingTimer);
+                    const existing = noteAutosaveTimers.get(noteId);
+                    if (existing) clearTimeout(existing.timer);
                     const snapshot = {
                         title: titleEditor.value.trim() || 'Untitled Page',
                         content: editor.innerHTML
                     };
+                    if (!currentNoteRecord?.chunkedMasterReviewer) {
+                        try { localStorage.setItem(NOTE_DRAFT_PREFIX + noteId, JSON.stringify({ ...snapshot, updated: Date.now() })); } catch (_) {}
+                    }
                     const status = document.getElementById('note-save-status');
                     if (status) {
                         status.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Saving...';
@@ -12179,24 +12604,38 @@ editor.addEventListener('paste', (e) => {
                         status.classList.add('text-amber-500', 'opacity-100');
                     }
                     const timer = setTimeout(() => {
-                        noteAutosaveTimers.delete(noteId);
-                        window.appHandlers.saveNote(noteId, true, snapshot);
+                        const pending = noteAutosaveTimers.get(noteId);
+                        if (pending?.timer === timer) noteAutosaveTimers.delete(noteId);
+                        window.appHandlers.saveNote(noteId, true, pending?.snapshot || snapshot);
                     }, doneTypingInterval);
-                    noteAutosaveTimers.set(noteId, timer);
+                    noteAutosaveTimers.set(noteId, { timer, snapshot });
                 };
 
                 editor.addEventListener('input', triggerAutoSave);
                 titleEditor.addEventListener('input', triggerAutoSave);
+                if (recoveredDraft) {
+                    triggerAutoSave();
+                    const status = document.getElementById('note-save-status');
+                    if (status) {
+                        status.innerHTML = '<i class="fas fa-rotate-right mr-1"></i> Recovered unsaved changes — saving...';
+                        status.classList.remove('opacity-0', 'text-green-500');
+                        status.classList.add('text-amber-500', 'opacity-100');
+                    }
+                }
                setTimeout(() => window.appHandlers.restoreSidebarState(), 100);
                  },
             saveNote: async (noteId, isAutoSave = false, capturedSnapshot = null) => { 
+                const pendingTimer = noteAutosaveTimers.get(noteId);
+                if (pendingTimer) { clearTimeout(pendingTimer.timer); noteAutosaveTimers.delete(noteId); }
                 const titleEl = document.getElementById('note-title-editor');
                 const contentEl = document.getElementById('note-content-editor');
                 const rawContent = capturedSnapshot ? capturedSnapshot.content : (contentEl ? contentEl.innerHTML : '');
-                const snapshot = capturedSnapshot && capturedSnapshot.title
-                    ? capturedSnapshot
-                    : (titleEl && contentEl ? { title: titleEl.value.trim() || 'Untitled Page', content: sanitizeEditorContent(rawContent) } : null);
-                if (!snapshot) return;
+                const rawTitle = capturedSnapshot ? capturedSnapshot.title : (titleEl ? titleEl.value : '');
+                if (!capturedSnapshot && !(titleEl && contentEl)) return;
+                const snapshot = {
+                    title: String(rawTitle || '').trim() || 'Untitled Page',
+                    content: sanitizeEditorContent(rawContent || '')
+                };
                 const status = views.subject_notebook.activeNoteId === noteId ? document.getElementById('note-save-status') : null;
                 
                 try {
@@ -12215,6 +12654,7 @@ editor.addEventListener('paste', (e) => {
                     } else {
                         await AppDB.update('notes', noteId, { title: snapshot.title, content: snapshot.content, updated: serverTimestamp() });
                     }
+                    clearNoteDraft(noteId);
                     if (status) {
                         status.innerHTML = '<i class="fas fa-check-circle mr-1"></i> Saved to Cloud';
                         status.classList.remove('text-amber-500');
@@ -12231,7 +12671,7 @@ editor.addEventListener('paste', (e) => {
                 if (!editor) { alert('Open a note first before printing.'); return; }
                 window.appHandlers.printContent(title || 'Lex Note', editor.innerHTML);
             },
-            deleteNote: (noteId) => { Modal.show({ title: '<i class="fas fa-trash text-red-500"></i> Delete Page', content: '<p class="text-slate-600">Are you sure you want to delete this page permanently?</p>', submitText: 'Delete', submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700', onSubmit: async () => { const noteRecord = (views.subject_notebook.notesData || []).find(note => note.id === noteId); if (noteRecord?.chunkedMasterReviewer) await MasterReviewerStorage.remove(noteId); await AppDB.delete('notes', noteId); views.subject_notebook.activeNoteId = null; document.getElementById('notebook-editor-area').innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-slate-400"><i class="fas fa-book-open text-6xl mb-4 opacity-20"></i><p class="font-medium text-slate-500">Page deleted.</p></div>`; } }); },
+            deleteNote: (noteId) => { Modal.show({ title: '<i class="fas fa-trash text-red-500"></i> Delete Page', content: '<p class="text-slate-600">Are you sure you want to delete this page permanently?</p>', submitText: 'Delete', submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700', onSubmit: async () => { const noteRecord = (views.subject_notebook.notesData || []).find(note => note.id === noteId); if (noteRecord?.chunkedMasterReviewer) await MasterReviewerStorage.remove(noteId); await AppDB.delete('notes', noteId); clearNoteDraft(noteId); views.subject_notebook.activeNoteId = null; document.getElementById('notebook-editor-area').innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center text-slate-400"><i class="fas fa-book-open text-6xl mb-4 opacity-20"></i><p class="font-medium text-slate-500">Page deleted.</p></div>`; } }); },
 
             addDigest: async () => {
 let userSubjects = views.subjects.subjects || [];
@@ -12343,16 +12783,8 @@ await AppDB.add('digests', digestData);
             };
             
             if (selectedSubjectId && selectedSubjectId !== '') {
-                updateData.primarySubjectId = selectedSubjectId;
-                updateData.subjectIds = [selectedSubjectId];
                 const subject = userSubjects.find(s => s.id === selectedSubjectId);
-                if (subject?.semesterId) {
-                    updateData.semesterId = subject.semesterId;
-                    updateData.semesterIds = [subject.semesterId];
-                }
-            } else {
-                updateData.primarySubjectId = null;
-                updateData.subjectIds = [];
+                Object.assign(updateData, buildDigestSubjectLinkUpdate(selectedSubjectId, window.appHandlers.getDigestById(id) || {}, subject));
             }
             await AppDB.update('digests', id, updateData);
         }
@@ -12443,11 +12875,8 @@ await AppDB.add('digests', digestData);
                             schemaVersion: 4, updated: serverTimestamp()
                         };
                         if (selectedSubjectId) {
-                            updateData.primarySubjectId = selectedSubjectId;
-                            updateData.subjectIds = [selectedSubjectId];
                             const subject = userSubjects.find(s => s.id === selectedSubjectId);
-                            updateData.semesterId = subject?.semesterId || null;
-                            updateData.semesterIds = subject?.semesterId ? [subject.semesterId] : [];
+                            Object.assign(updateData, buildDigestSubjectLinkUpdate(selectedSubjectId, raw || {}, subject));
                         }
                         await AppDB.update('digests', id, updateData);
                     }
@@ -13636,6 +14065,29 @@ await AppDB.add('digests', digestData);
                 } catch(e) { console.error(e); alert(e?.message||'Failed to read PDF.'); btn.innerHTML='Error'; }
             },
         processDigest: async () => { 
+    const assignedCaseContext =
+        window.appHandlers.pendingAssignedCaseDigest || null;
+
+    const usingAssignedUrl = Boolean(
+        assignedCaseContext?.url &&
+        AssignedCaseUtils.validPublicUrl(
+            assignedCaseContext.url
+        )
+    );
+
+    const releaseAssignedDigest = async (errorMessage = '') => {
+        window.appHandlers.pendingAssignedCaseDigest = null;
+        window.appHandlers.assignedDigestInProgress = null;
+        if (!assignedCaseContext?.id) return;
+        try {
+            await AppDB.update('assigned_cases', assignedCaseContext.id, {
+                status: 'pending',
+                lastError: errorMessage || '',
+                updated: serverTimestamp()
+            });
+        } catch (_) {}
+    };
+
     const titleInput = document.getElementById('digest-title').value.trim(); 
     const selectEl = document.getElementById('digest-subject');
     const selectedSubjectId = selectEl.value;
@@ -13649,30 +14101,22 @@ await AppDB.add('digests', digestData);
     const topicInput = document.getElementById('digest-topic').value.trim(); 
     const textAreaInput = document.getElementById('digest-textarea').value.trim(); 
     const apiKey = document.getElementById('gemini-api-key')?.value.trim() || localStorage.getItem('gemini_api_key') || '';
-    if (!apiKey) { alert("Configure your Gemini API Key in AI Settings first."); window.appHandlers.openAISettings(); return; } 
+    if (!apiKey) { alert("Configure your Gemini API Key in AI Settings first."); await releaseAssignedDigest('Gemini API key is not configured.'); window.appHandlers.openAISettings(); return; } 
     localStorage.setItem('gemini_api_key', apiKey); 
     
     if (!titleInput || !selectedSubjectName) { 
         alert("Please enter both the Case Title and select a Notebook."); 
+        await releaseAssignedDigest('Case title or subject notebook is missing.');
         return; 
     } 
     
-    const assignedCaseContext =
-        window.appHandlers.pendingAssignedCaseDigest || null;
-
-    const usingAssignedUrl = Boolean(
-        assignedCaseContext?.url &&
-        AssignedCaseUtils.validPublicUrl(
-            assignedCaseContext.url
-        )
-    );
-
     let textToDigest =
         textAreaInput ||
         window.appHandlers.digestText;
 
     if (!textToDigest && !usingAssignedUrl) { 
         alert("Please paste the full text of the case, upload a PDF, or use an Assigned Case with a public source link."); 
+        await releaseAssignedDigest('No case text or valid public source link was provided.');
         return; 
     } 
     
@@ -13680,6 +14124,7 @@ await AppDB.add('digests', digestData);
         alert(
             'A case digest is already running. Lex prevents overlapping digests to avoid duplicate API calls and duplicate case records.'
         );
+        await releaseAssignedDigest();
         return;
     }
 
@@ -13687,11 +14132,14 @@ await AppDB.add('digests', digestData);
 
     const area = document.getElementById('digest-results-area'); 
     const btn = document.getElementById('btn-process-digest'); 
-    btn.disabled = true; 
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Gemini is Digesting...'; 
-    area.innerHTML = `<div class="flex justify-center h-full items-center flex-col"><div class="loader mb-4"></div><p class="text-slate-500 text-sm animate-pulse">Gemini is analyzing the case...</p></div>`; 
-    
     try { 
+        if (btn) {
+            btn.disabled = true; 
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Gemini is Digesting...'; 
+        }
+        if (area) {
+            area.innerHTML = `<div class="flex justify-center h-full items-center flex-col"><div class="loader mb-4"></div><p class="text-slate-500 text-sm animate-pulse">Gemini is analyzing the case...</p></div>`; 
+        }
         const autoKnowledgeEnabled =
             document.getElementById('digest-auto-knowledge')?.checked !== false;
 
@@ -14258,7 +14706,7 @@ OUTPUT RULES:
         </div>`;
     } catch (error) { 
         // FIX #7: Escape error message to prevent XSS
-        area.innerHTML = `<div class="bg-red-50 text-red-700 p-4 rounded-xl border border-red-200"><p class="font-bold"><i class="fas fa-triangle-exclamation mr-1"></i>Digest could not be completed</p><p class="text-sm mt-2">${Security.escapeHTML(error.message || 'Unknown error')}</p>${usingAssignedUrl ? '<p class="text-xs mt-3 text-red-600">For Assigned Cases, verify that the saved link opens the actual public decision or a direct public PDF—not a login page, search-results page, or private document.</p>' : ''}</div>`;
+        if (area) area.innerHTML = `<div class="bg-red-50 text-red-700 p-4 rounded-xl border border-red-200"><p class="font-bold"><i class="fas fa-triangle-exclamation mr-1"></i>Digest could not be completed</p><p class="text-sm mt-2">${Security.escapeHTML(error.message || 'Unknown error')}</p>${usingAssignedUrl ? '<p class="text-xs mt-3 text-red-600">For Assigned Cases, verify that the saved link opens the actual public decision or a direct public PDF—not a login page, search-results page, or private document.</p>' : ''}</div>`;
 
         if (usingAssignedUrl && assignedCaseContext?.id) {
             try {
@@ -14276,8 +14724,10 @@ OUTPUT RULES:
             } catch (_) {}
         }
     } finally { 
-        btn.disabled = false; 
-        btn.innerHTML = '<i class="fas fa-robot mr-1"></i> Digest with Gemini'; 
+        if (btn) {
+            btn.disabled = false; 
+            btn.innerHTML = '<i class="fas fa-robot mr-1"></i> Digest with Gemini'; 
+        }
         window.appHandlers.digestText = ''; 
         window.appHandlers.digestMeta = null;
         window.appHandlers.pendingAssignedCaseDigest = null;
@@ -14313,6 +14763,8 @@ generateReview: async () => {
     /* --- Validation Phase --- */
     if (!apiKey) { alert("Configure your Gemini API Key in AI Settings first."); window.appHandlers.openAISettings(); return; }
     if (!text) { alert("Please paste text or upload a text-searchable PDF first."); return; }
+
+    if (ReviewDraftStore.load() && !confirm('Replace your unsaved review draft? Save the current one first if you want to keep it.')) return;
 
     /* --- Pre-Processing & UI Prep --- */
     localStorage.setItem('gemini_api_key', apiKey);
@@ -14353,113 +14805,18 @@ generateReview: async () => {
     easeFactor: 2.5 // Standard SM-2 starting ease
 }));
        }
-        // Store the result globally so it can be saved later
-        window.appHandlers.currentReviewData = { mode: mode, content: parsedData };
-
-        /* --- 4. DATA RENDERING PHASE (Dynamic HTML Generation) --- */
-        
-        // Render A: The Sticky Save/Name Bar
-        output.innerHTML = `
-            <div class="bg-white p-4 rounded-xl border border-blue-200 shadow-sm mb-6 flex gap-3 items-center sticky top-0 z-20">
-                <input type="text" id="save-review-title" placeholder="Name this review (e.g., Obicon Art 1156)" class="flex-1 p-2 rounded-lg border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-blue-500 font-medium">
-                <button onclick="window.appHandlers.saveCurrentReview()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap">
-                    <i class="fas fa-save mr-1"></i> Save Material
-                </button>
-            </div>`;
-
-        if (mode === 'recit') {
-            /* --- Mode 1: Flashcards (Recit) --- */
-            output.innerHTML += `
-                <h3 class="font-bold text-xl mb-4 py-2 flex items-center gap-2">
-                    <i class="fas fa-bolt text-amber-500"></i> Recit Flashcards (${parsedData.length})
-                </h3>`;
-
-            const grid = document.createElement('div');
-            grid.className = "grid grid-cols-1 md:grid-cols-2 gap-4 pb-8";
-
-            parsedData.forEach((card, i) => {
-                const el = document.createElement('div');
-                
-                // UX Improvement: Cleaner classes and structured content
-                el.className = "bg-white p-6 rounded-xl shadow-sm border border-slate-300 cursor-pointer hover:shadow-md transition flex flex-col justify-between min-h-[160px] group relative overflow-hidden";
-                el.onclick = function() { handleCardFlip(this); };
-
-                // Question Front
-                const frontHtml = `
-                    <div class="card-inner flex flex-col h-full justify-between">
-                        <div>
-                            <span class="text-[10px] text-blue-600 font-bold uppercase mb-3 block tracking-widest">Card ${i+1} / Question</span>
-                            <p class="serif-text font-semibold text-slate-800 leading-snug">${Security.escapeHTML(card.front)}</p>
-                        </div>
-                        <div class="mt-4 pt-3 border-t border-slate-100 text-center">
-                            <p class="text-xs text-slate-400 group-hover:text-amber-600 transition">(Click to reveal answer)</p>
-                        </div>
-                    </div>`;
-
-                // Answer Back
-                const backHtml = `
-                    <div class="card-back hidden animate-fade-in flex flex-col h-full justify-between">
-                        <div>
-                            <span class="text-[10px] text-green-600 font-bold uppercase mb-3 block tracking-widest">Answer</span>
-                            <p class="text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(card.back)}</p>
-                        </div>
-                        <div class="mt-4 pt-3 border-t border-slate-100 text-center">
-                            <p class="text-xs text-slate-400 group-hover:text-blue-600 transition">(Click to flip back)</p>
-                        </div>
-                    </div>`;
-
-                el.innerHTML = frontHtml + backHtml;
-                grid.appendChild(el);
-            });
-            output.appendChild(grid);
-
-        } else {
-            /* --- Mode 2: Essay (Mock Bar Exam) --- */
-            output.innerHTML += `
-                <h3 class="font-bold text-xl mb-4 py-2 flex items-center gap-2">
-                    <i class="fas fa-balance-scale text-slate-800"></i> Mock Bar Examination
-                </h3>`;
-
-            const paper = document.createElement('div');
-            paper.className = "bg-white p-8 rounded shadow-md border border-slate-300 min-h-[500px] serif-text mb-8";
-            
-            let html = `
-                <div class="text-center border-b-2 border-black pb-4 mb-8">
-                    <h2 class="text-2xl font-bold uppercase tracking-widest">Mock Bar Examination</h2>
-                    <p class="italic text-slate-600 mt-1">Focus: Issue Spotting & Application</p>
-                </div>`;
-
-            parsedData.forEach((item, i) => {
-                html += `
-                    <div class="mb-10">
-                        <h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4>
-                        <p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(item.question)}</p>
-                        
-                        <textarea id="live-exam-answer-${i}" 
-                            class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" 
-                            placeholder="Type your legal analysis here..."></textarea>
-                        
-                        <div class="mt-4">
-                            <button onclick="window.appHandlers.evaluateAnswer(${i}, null)" id="btn-eval-live-${i}" 
-                                class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition">
-                                <i class="fas fa-check-double mr-1"></i> Check My Answer
-                            </button>
-                        </div>
-                        
-                        <div id="eval-result-live-${i}" class="mt-4 hidden"></div>
-                        
-                        <details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4">
-                            <summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none">
-                                <i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer
-                            </summary>
-                            <div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(item.suggested_answer)}</div>
-                        </details>
-                    </div>
-                    ${i !== parsedData.length - 1 ? '<hr class="my-8 border-slate-200">' : ''}`;
-            });
-            paper.innerHTML = html;
-            output.appendChild(paper);
-        }
+        const draft = {
+            id: `rv_${Date.now()}`,
+            mode: mode,
+            content: parsedData,
+            title: '',
+            answers: {},
+            feedback: {},
+            created: Date.now()
+        };
+        ReviewDraftStore.save(draft);
+        window.appHandlers.currentReviewData = { mode: mode, content: parsedData, draftId: draft.id };
+        renderReviewOutput(output, { mode: mode, content: parsedData }, draft);
 
     } catch (error) {
         console.error("Gemini failed:", error);
@@ -14474,7 +14831,7 @@ generateReview: async () => {
         window.appHandlers.pdfText = '';
     }
 },
-            evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100%. Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const scoreMatch = rawFeedback.match(/(?:score[^0-9]{0,10})?(100|[1-9]?[0-9])\s*%/i); if(scoreMatch){ StudyEngine.recordAttempt({sourceType:'mock_exam',subjectName:'General',topic:reviewData.question?.slice(0,80)||'Mock Exam',score:Number(scoreMatch[1]),detail:'Mock Review'}); } resultDiv.innerHTML = `<div class="p-5 bg-blue-50 border border-blue-200 rounded-xl shadow-inner text-sm text-slate-800 leading-relaxed font-sans mt-2"><h5 class="font-bold text-blue-800 mb-3 border-b border-blue-200 pb-2 uppercase tracking-wider text-xs"><i class="fas fa-marker mr-1"></i> Professor's Feedback</h5>${feedback}</div>`; } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
+            evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100%. Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const scoreMatch = rawFeedback.match(/(?:score[^0-9]{0,10})?(100|[1-9]?[0-9])\s*%/i); if(scoreMatch){ StudyEngine.recordAttempt({sourceType:'mock_exam',subjectName:'General',topic:reviewData.question?.slice(0,80)||'Mock Exam',score:Number(scoreMatch[1]),detail:'Mock Review'}); } persistExamAnswer(docId, index, userAnswer); persistExamFeedback(docId, index, feedback); resultDiv.innerHTML = buildReviewFeedbackHtml(feedback); } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
           rateFlashcard: async (reviewId, cardIndex, quality) => { 
     try { 
         const reviewContent = window.appHandlers.savedReviewData[reviewId]; 
@@ -14497,10 +14854,38 @@ generateReview: async () => {
         alert("Failed to save flashcard rating."); 
     } 
 },
-            saveCurrentReview: async () => { const title = document.getElementById('save-review-title').value.trim(); if (!title) { alert('Please enter a title to save this review.'); return; } if (!window.appHandlers.currentReviewData) return; const { mode, content } = window.appHandlers.currentReviewData; try { await AppDB.add('reviews', { title, type: mode, content: content, created: serverTimestamp() }); alert('Review saved successfully to your Saved Reviews tab!'); window.appHandlers.navigate('saved_reviews'); } catch (e) { console.error(e); alert('Failed to save review.'); } },
-            deleteReview: (id) => { Modal.show({ title: '<i class="fas fa-trash text-red-500"></i> Delete Review', content: '<p>Are you sure you want to delete this saved review?</p>', submitText: 'Delete', submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition shadow-sm', onSubmit: async () => await AppDB.delete('reviews', id) }); }
+            saveCurrentReview: async () => {
+                const title = document.getElementById('save-review-title').value.trim();
+                if (!title) { alert('Please enter a title to save this review.'); return; }
+                if (!window.appHandlers.currentReviewData) return;
+                const { mode, content } = window.appHandlers.currentReviewData;
+                try {
+                    await AppDB.add('reviews', { title, type: mode, content: content, created: serverTimestamp() });
+                    ReviewDraftStore.clear();
+                    window.appHandlers.currentReviewData = null;
+                    alert('Review saved successfully to your Saved Reviews tab!');
+                    window.appHandlers.navigate('saved_reviews');
+                } catch (e) { console.error(e); alert('Failed to save review.'); }
+            },
+            deleteReview: (id) => {
+                Modal.show({
+                    title: '<i class="fas fa-trash text-red-500"></i> Delete Review',
+                    content: '<p>Are you sure you want to delete this saved review?</p>',
+                    submitText: 'Delete',
+                    submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition shadow-sm',
+                    onSubmit: async () => {
+                        await AppDB.delete('reviews', id);
+                        SavedExamAnswerStore.remove(id);
+                        if (window.appHandlers.savedExamData) delete window.appHandlers.savedExamData[id];
+                    }
+                });
+            }
         };
 
+        window.addEventListener('pagehide', () => flushPendingNoteAutosaves());
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') flushPendingNoteAutosaves();
+        });
         window.addEventListener('keydown', event => {
             if (event.key === 'Escape') closeResponsiveOverlays();
         });
