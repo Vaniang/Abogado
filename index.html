@@ -4986,7 +4986,7 @@ async ocrPdf(file, onProgress = () => {}) {
         class MnemonicView {
             constructor() { this.unsubscribe = null; this.generatedTitle = ""; this.generatedContent = ""; this.subjects = []; }
             render() { const savedKey = localStorage.getItem('gemini_api_key') || ''; return `<div class="max-w-5xl mx-auto h-full flex flex-col pb-24"><div class="flex justify-between items-center mb-6"><div><h3 class="text-xl font-bold text-slate-700 flex items-center gap-2"><i class="fas fa-lightbulb text-amber-500"></i> AI Mnemonic Maker</h3><p class="text-xs text-slate-500 mt-1">Turn boring legal elements into unforgettable stories and acronyms.</p></div></div><div class="grid grid-cols-1 md:grid-cols-3 gap-6 flex-1 overflow-hidden"><div class="md:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200 overflow-y-auto flex flex-col gap-4"><input type="hidden" id="mnem-api-key" value="${savedKey}"><div class="p-3 bg-blue-50 border border-blue-100 rounded-lg text-xs text-blue-800 flex justify-between gap-2"><span><i class="fas fa-key mr-1"></i>Shared AI key</span><button onclick="window.appHandlers.openAISettings()" class="font-bold hover:underline">Settings</button></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Legal Concept / Topic</label><input type="text" id="mnem-topic" placeholder="e.g., Requisites of Fortuitous Event" class="w-full p-2 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-amber-500"></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Elements to Memorize</label><textarea id="mnem-elements" rows="5" class="w-full p-2 border border-slate-200 rounded-lg text-sm resize-none outline-none focus:ring-2 focus:ring-amber-500" placeholder="1. Independent of human will\n2. Unforeseeable or unavoidable..."></textarea></div><button onclick="window.appHandlers.generateMnemonic()" id="btn-generate-mnem" class="mt-auto w-full bg-amber-500 hover:bg-amber-600 text-white py-3 rounded-lg text-sm font-bold shadow-md transition"><i class="fas fa-magic mr-1"></i> Create Mnemonic</button></div><div class="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-6 overflow-y-auto flex flex-col relative" id="mnem-output-area"><div class="absolute inset-0 flex flex-col items-center justify-center text-slate-400"><i class="fas fa-brain text-6xl mb-4 opacity-20"></i><p class="font-medium text-slate-500">Enter your elements on the left.</p></div></div></div></div>`; }
-            init() { this.unsubscribe = AppDB.subscribe('subjects', (snapshot) => { this.subjects = []; if (!snapshot.empty) { snapshot.forEach(doc => this.subjects.push({ id: doc.id, ...doc.data() })); } const select = document.getElementById('mnem-subject-select'); if (select) { const currentVal = select.value; select.innerHTML = '<option value="">Select Notebook to Save...</option>' + this.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join(''); select.value = currentVal; } }); }
+            init() { this.unsubscribe = AppDB.subscribe('subjects', (snapshot) => { this.subjects = []; if (!snapshot.empty) { snapshot.forEach(doc => this.subjects.push({ id: doc.id, ...doc.data() })); } const select = document.getElementById('mnem-subject-select'); if (select) { const currentVal = select.value; select.innerHTML = '<option value="">Select Notebook to Save...</option>' + this.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join(''); select.value = currentVal; } }); }
         }
 
         class IssueTreeView {
@@ -5036,7 +5036,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     if (!snapshot.empty) { snapshot.forEach(doc => this.subjects.push({ id: doc.id, ...doc.data() })); }
                     document.querySelectorAll('.search-subject-dropdown').forEach(select => {
                         const currentVal = select.value;
-                        select.innerHTML = '<option value="">Select Notebook to Save...</option>' + this.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+                        select.innerHTML = '<option value="">Select Notebook to Save...</option>' + this.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join('');
                         select.value = currentVal;
                     });
                 });
@@ -5175,25 +5175,37 @@ const cleanAiJsonResponse = (text) => {
                 sortedReviews.forEach(data => {
                 window.appHandlers.savedReviewData[data.id] = data.content;
                 const row = document.createElement('div'); row.className = "p-5 border border-slate-200 rounded-xl hover:border-blue-300 bg-slate-50 transition shadow-sm";
-                let contentHtml = ''; let textForDownload = ''; const safeTitle = data.title ? data.title.replace(/'/g, "\\'") : 'Review';
+                let contentHtml = ''; let textForDownload = ''; const displayTitle = data.title || 'Review'; const reviewItems = Array.isArray(data.content) ? data.content : [];
                 if (data.type === 'recit') {
                 const now = Date.now(); let dueCards = []; let futureCards = [];
-                data.content.forEach((c, i) => { textForDownload += `Q${i+1}: ${c.front}\nA: ${c.back}\n\n`; if (!c.nextReview || c.nextReview <= now) { dueCards.push({card: c, index: i}); } else { futureCards.push({card: c, index: i}); } });
+                reviewItems.forEach((c, i) => { textForDownload += `Q${i+1}: ${c.front}\nA: ${c.back}\n\n`; if (!c.nextReview || c.nextReview <= now) { dueCards.push({card: c, index: i}); } else { futureCards.push({card: c, index: i}); } });
                 contentHtml = `<div class="mb-4 flex justify-between items-center bg-blue-50 p-3 rounded-lg border border-blue-100"><span class="font-bold text-blue-800"><i class="fas fa-brain mr-2"></i> Spaced Repetition (SM-2)</span><span class="text-sm font-bold bg-white text-blue-600 px-3 py-1 rounded shadow-sm">${dueCards.length} Due Today</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">`;
-                dueCards.forEach(({card, index}) => { contentHtml += `<div class="border border-slate-200 rounded-xl p-5 bg-white shadow-sm flex flex-col justify-between group"><div><p class="text-[10px] text-red-600 font-bold uppercase mb-2 tracking-widest"><i class="fas fa-exclamation-circle"></i> Due For Review</p><p class="text-sm font-semibold text-slate-800 mb-4 leading-relaxed">${card.front}</p></div><details class="text-sm group-details cursor-pointer outline-none mt-auto border-t border-slate-100 pt-3"><summary class="text-xs text-amber-600 font-bold hover:text-amber-700 outline-none list-none select-none">(Reveal Answer)</summary><div class="mt-3 p-3 bg-amber-50 rounded border border-amber-200 text-slate-700 leading-relaxed shadow-inner mb-3">${card.back}</div><div class="grid grid-cols-4 gap-2 mt-2"><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 0)" class="bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold py-1.5 rounded transition">Again</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 3)" class="bg-orange-100 hover:bg-orange-200 text-orange-700 text-xs font-bold py-1.5 rounded transition">Hard</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 4)" class="bg-blue-100 hover:bg-blue-200 text-blue-700 text-xs font-bold py-1.5 rounded transition">Good</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 5)" class="bg-green-100 hover:bg-green-200 text-green-700 text-xs font-bold py-1.5 rounded transition">Easy</button></div></details></div>`; });
+                dueCards.forEach(({card, index}) => { contentHtml += `<div class="border border-slate-200 rounded-xl p-5 bg-white shadow-sm flex flex-col justify-between group"><div><p class="text-[10px] text-red-600 font-bold uppercase mb-2 tracking-widest"><i class="fas fa-exclamation-circle"></i> Due For Review</p><p class="text-sm font-semibold text-slate-800 mb-4 leading-relaxed">${Security.escapeHTML(card.front)}</p></div><details class="text-sm group-details cursor-pointer outline-none mt-auto border-t border-slate-100 pt-3"><summary class="text-xs text-amber-600 font-bold hover:text-amber-700 outline-none list-none select-none">(Reveal Answer)</summary><div class="mt-3 p-3 bg-amber-50 rounded border border-amber-200 text-slate-700 leading-relaxed shadow-inner mb-3">${Security.escapeHTML(card.back)}</div><div class="grid grid-cols-4 gap-2 mt-2"><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 0)" class="bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold py-1.5 rounded transition">Again</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 3)" class="bg-orange-100 hover:bg-orange-200 text-orange-700 text-xs font-bold py-1.5 rounded transition">Hard</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 4)" class="bg-blue-100 hover:bg-blue-200 text-blue-700 text-xs font-bold py-1.5 rounded transition">Good</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 5)" class="bg-green-100 hover:bg-green-200 text-green-700 text-xs font-bold py-1.5 rounded transition">Easy</button></div></details></div>`; });
                 if(futureCards.length > 0) {
                 contentHtml += `</div><h5 class="font-bold text-sm text-slate-500 mb-3 border-b border-slate-200 pb-2">Scheduled for Later (${futureCards.length})</h5><div class="grid grid-cols-1 md:grid-cols-2 gap-4 opacity-70">`;
-                futureCards.forEach(({card, index}) => { const days = Math.ceil((card.nextReview - now) / (1000 * 60 * 60 * 24)); contentHtml += `<div class="border border-slate-200 rounded-xl p-5 bg-slate-50 flex flex-col justify-between"><div><p class="text-[10px] text-slate-500 font-bold uppercase mb-2 tracking-widest"><i class="fas fa-clock mr-1"></i> Due in ${days} days</p><p class="text-sm font-semibold text-slate-600 mb-2">${card.front}</p></div></div>`; });
+                futureCards.forEach(({card, index}) => { const days = Math.ceil((card.nextReview - now) / (1000 * 60 * 60 * 24)); contentHtml += `<div class="border border-slate-200 rounded-xl p-5 bg-slate-50 flex flex-col justify-between"><div><p class="text-[10px] text-slate-500 font-bold uppercase mb-2 tracking-widest"><i class="fas fa-clock mr-1"></i> Due in ${days} days</p><p class="text-sm font-semibold text-slate-600 mb-2">${Security.escapeHTML(card.front)}</p></div></div>`; });
                 }
                 contentHtml += `</div>`;
                 } else {
-                window.appHandlers.savedExamData[data.id] = data.content;
-                data.content.forEach((c, i) => {
+                window.appHandlers.savedExamData[data.id] = reviewItems;
+                reviewItems.forEach((c, i) => {
                 textForDownload += `Question ${i+1}:\n${c.question}\n\nSuggested Guide:\n${c.suggested_answer}\n\n-----------------\n\n`;
-                contentHtml += `<div class="mb-8 p-5 bg-white border border-slate-200 rounded-xl shadow-sm"><h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4><p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${c.question}</p><textarea id="saved-exam-answer-${data.id}-${i}" class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" placeholder="Type your answer here..."></textarea><div class="mt-4"><button onclick="window.appHandlers.evaluateAnswer(${i}, '${data.id}')" id="btn-eval-${data.id}-${i}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition"><i class="fas fa-check-double mr-1"></i> Check Answer</button></div><div id="eval-result-${data.id}-${i}" class="mt-4 hidden"></div><details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4"><summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none"><i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer</summary><div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${c.suggested_answer}</div></details></div>`;
+                contentHtml += `<div class="mb-8 p-5 bg-white border border-slate-200 rounded-xl shadow-sm"><h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4><p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(c.question)}</p><textarea id="saved-exam-answer-${data.id}-${i}" class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" placeholder="Type your answer here..."></textarea><div class="mt-4"><button onclick="window.appHandlers.evaluateAnswer(${i}, '${data.id}')" id="btn-eval-${data.id}-${i}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition"><i class="fas fa-check-double mr-1"></i> Check Answer</button></div><div id="eval-result-${data.id}-${i}" class="mt-4 hidden"></div><details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4"><summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none"><i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer</summary><div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(c.suggested_answer)}</div></details></div>`;
                 });
                 }
-                row.innerHTML = `<div class="flex justify-between items-start"><div class="flex-1 pr-4"><h4 class="font-bold text-slate-800 serif-text text-lg leading-snug">${data.title}</h4><span class="inline-block mt-2 ${data.type === 'recit' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'} px-2 py-1 rounded text-xs font-bold uppercase tracking-wider">${data.type === 'recit' ? 'Flashcards' : 'Mock Exam'}</span></div><button onclick="window.appHandlers.deleteReview('${data.id}')" class="text-slate-300 hover:text-red-500 transition bg-white border border-slate-200 p-2 rounded shadow-sm"><i class="fas fa-trash"></i></button></div><details class="mt-4 group cursor-pointer outline-none"><summary class="font-bold text-sm text-blue-600 hover:text-blue-800 outline-none list-none flex items-center gap-2 select-none border-t border-slate-200 pt-3"><div class="flex items-center gap-2 flex-1"><i class="fas fa-chevron-right text-xs transition-transform group-open:rotate-90"></i> Open Material</div><div class="flex gap-2"><button onclick="event.stopPropagation(); window.appHandlers.printContent('${safeTitle}', '<h1>${safeTitle}</h1><br>${textForDownload.replace(/\n/g, '<br>').replace(/'/g, "\\'")}')" class="text-xs text-slate-400 hover:text-blue-600 p-1"><i class="fas fa-print"></i></button><button onclick="event.stopPropagation(); window.appHandlers.downloadText('${safeTitle}.txt', \`${textForDownload.replace(/`/g, "'")}\`)" class="text-xs text-slate-400 hover:text-blue-600 p-1"><i class="fas fa-download"></i></button></div></summary><div class="mt-4 cursor-text border-t border-slate-200 pt-4">${contentHtml}</div></details>`;
+                row.innerHTML = `<div class="flex justify-between items-start"><div class="flex-1 pr-4"><h4 class="font-bold text-slate-800 serif-text text-lg leading-snug">${Security.escapeHTML(displayTitle)}</h4><span class="inline-block mt-2 ${data.type === 'recit' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'} px-2 py-1 rounded text-xs font-bold uppercase tracking-wider">${data.type === 'recit' ? 'Flashcards' : 'Mock Exam'}</span></div><button onclick="window.appHandlers.deleteReview('${data.id}')" class="text-slate-300 hover:text-red-500 transition bg-white border border-slate-200 p-2 rounded shadow-sm"><i class="fas fa-trash"></i></button></div><details class="mt-4 group cursor-pointer outline-none"><summary class="font-bold text-sm text-blue-600 hover:text-blue-800 outline-none list-none flex items-center gap-2 select-none border-t border-slate-200 pt-3"><div class="flex items-center gap-2 flex-1"><i class="fas fa-chevron-right text-xs transition-transform group-open:rotate-90"></i> Open Material</div><div class="flex gap-2"><button type="button" data-review-action="print" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Print"><i class="fas fa-print"></i></button><button type="button" data-review-action="download" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Download"><i class="fas fa-download"></i></button></div></summary><div class="mt-4 cursor-text border-t border-slate-200 pt-4">${contentHtml}</div></details>`;
+                row.querySelectorAll('[data-review-action]').forEach(btn => {
+                    btn.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (btn.dataset.reviewAction === 'print') {
+                            window.appHandlers.printContent(`Review - ${displayTitle}`, `<h1>${Security.escapeHTML(displayTitle)}</h1><br>${Security.escapeHTML(textForDownload).replace(/\n/g, '<br>')}`);
+                        } else if (btn.dataset.reviewAction === 'download') {
+                            const fileName = String(displayTitle).replace(/[\\/:*?"<>|]/g, ' ').trim() || 'Review';
+                            window.appHandlers.downloadText(`${fileName}.txt`, textForDownload);
+                        }
+                    });
+                });
                 list.appendChild(row);
                 });
                 });
@@ -6087,7 +6099,7 @@ const cleanAiJsonResponse = (text) => {
             init(){this.unsubscribe=AppDB.subscribe('digests',s=>{this.digests=[];s.forEach(r=>this.digests.push(DigestUtils.normalize({id:r.id,...r.data()})));this.digests.sort((a,b)=>(a.title||'').localeCompare(b.title||'',undefined,{sensitivity:'base'}));const e=document.getElementById('recit-case-select');if(e)e.innerHTML=this.digests.length?'<option value="">Select a case…</option>'+this.digests.map(d=>`<option value="${d.id}">${Security.escapeHTML(d.title||'Untitled Case')}</option>`).join(''):'<option value="">No saved cases yet</option>';});}
             start(id){const d=this.digests.find(x=>x.id===id);if(!d)throw new Error('Select a saved case first.');this.active=d;this.index=0;this.questions=[['Facts','Counsel, give me the material facts of the case in chronological order.',d.facts],['Issue','What was the controlling legal issue resolved by the Court?',d.issue],['Ruling','How did the Supreme Court rule on that issue?',d.ruling],['Ratio Decidendi','Why did the Court rule that way? Explain the ratio decidendi.',d.ratioDecidendi],['Doctrine','What controlling doctrine should you remember from this case?',d.doctrine],['Application','How did the Court apply the governing rule to the material facts?',d.supremeCourtApplication]].filter(x=>DigestUtils.text(x[2])).map(x=>({label:x[0],question:x[1],expected:x[2]}));this.renderQuestion();}
             renderQuestion(){const q=this.questions[this.index],w=document.getElementById('case-recit-workspace');if(!q||!w||!this.active)return;w.innerHTML=`<div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"><div class="bg-gradient-to-r from-indigo-700 to-slate-900 text-white p-6"><p class="text-[10px] uppercase tracking-[.2em] text-indigo-200 font-black">${Security.escapeHTML(this.active.title||'Case')}</p><div class="flex items-center justify-between gap-3 mt-2"><h4 class="text-xl font-black">${q.label}</h4><span class="text-xs bg-white/10 px-3 py-1.5 rounded-full">${this.index+1} / ${this.questions.length}</span></div><p class="mt-4 text-indigo-50 leading-relaxed">${q.question}</p></div><div class="p-6"><textarea id="case-recit-answer" rows="7" class="w-full p-4 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Answer as if you were speaking to your professor…"></textarea><div class="flex flex-wrap gap-2 mt-4"><button onclick="window.appHandlers.evaluateCaseRecitation()" id="case-recit-evaluate" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-check-double mr-1"></i>Evaluate</button><button onclick="window.appHandlers.showCaseRecitationModel()" class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-eye mr-1"></i>Model Answer</button><button onclick="window.appHandlers.nextCaseRecitation()" class="ml-auto bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold">Next <i class="fas fa-arrow-right ml-1"></i></button></div><div id="case-recit-feedback" class="mt-5 hidden"></div></div></div>`;}
-            async evaluate(){const q=this.questions[this.index],answer=document.getElementById('case-recit-answer')?.value.trim()||'';if(!q||!answer)throw new Error('Give your answer first.');const words=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),expectedWords=words(q.expected),answerWords=words(answer),hits=[...expectedWords].filter(w=>answerWords.has(w)).length,localScore=expectedWords.size?Math.min(100,Math.round(hits/expectedWords.size*100)):0;StudyEngine.recordAttempt({sourceType:'case_recitation',subjectName:this.active.subject||this.active.subjectName||'General',topic:this.active.topic||q.label,score:localScore,detail:`${this.active.title} — ${q.label}`});const f=document.getElementById('case-recit-feedback'),b=document.getElementById('case-recit-evaluate');f.classList.remove('hidden');b.disabled=true;b.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Evaluating…';try{const apiKey=localStorage.getItem('gemini_api_key')||'';if(!apiKey){const tok=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),e=tok(q.expected),a=tok(answer),hits=[...e].filter(w=>a.has(w)).length,c=e.size?Math.min(100,Math.round(hits/e.size*100)):0;f.innerHTML=`<div class="p-5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950"><p class="font-black">Local coverage check: ${c}%</p><p class="mt-2">Configure Gemini in Resources → AI Configuration for detailed professor-style feedback.</p></div>`;return;}const prompt=`You are a strict but constructive Philippine law professor conducting recitation. Evaluate the student's answer ONLY against the SAVED CASE DIGEST below. Do not add outside facts or law.\n\nCASE: ${this.active.title}\nAREA: ${q.label}\nQUESTION: ${q.question}\n\nGROUND-TRUTH ANSWER:\n${q.expected}\n\nSTUDENT ANSWER:\n${answer}\n\nGive concise clean-HTML feedback on directness, accuracy, important omissions, and a better 2–4 sentence oral answer. Do not invent beyond the saved digest.`;const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.15}});f.innerHTML=`<div class="p-5 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-slate-800 leading-relaxed">${Security.sanitizeAI(GeminiService.text(data))}</div>`;}finally{b.disabled=false;b.innerHTML='<i class="fas fa-check-double mr-1"></i>Evaluate';}}
+            async evaluate(){const q=this.questions[this.index],answer=document.getElementById('case-recit-answer')?.value.trim()||'';if(!q||!answer)throw new Error('Give your answer first.');const words=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),expectedWords=words(q.expected),answerWords=words(answer),hits=[...expectedWords].filter(w=>answerWords.has(w)).length,localScore=expectedWords.size?Math.min(100,Math.round(hits/expectedWords.size*100)):0;StudyEngine.recordAttempt({sourceType:'case_recitation',subjectName:this.active.subject||this.active.subjectName||'General',topic:this.active.topic||q.label,score:localScore,detail:`${this.active.title} — ${q.label}`});const f=document.getElementById('case-recit-feedback'),b=document.getElementById('case-recit-evaluate');if(!f||!b)return;f.classList.remove('hidden');b.disabled=true;b.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Evaluating…';try{const apiKey=localStorage.getItem('gemini_api_key')||'';if(!apiKey){const tok=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),e=tok(q.expected),a=tok(answer),hits=[...e].filter(w=>a.has(w)).length,c=e.size?Math.min(100,Math.round(hits/e.size*100)):0;f.innerHTML=`<div class="p-5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950"><p class="font-black">Local coverage check: ${c}%</p><p class="mt-2">Configure Gemini in Resources → AI Configuration for detailed professor-style feedback.</p></div>`;return;}const prompt=`You are a strict but constructive Philippine law professor conducting recitation. Evaluate the student's answer ONLY against the SAVED CASE DIGEST below. Do not add outside facts or law.\n\nCASE: ${this.active.title}\nAREA: ${q.label}\nQUESTION: ${q.question}\n\nGROUND-TRUTH ANSWER:\n${q.expected}\n\nSTUDENT ANSWER:\n${answer}\n\nGive concise clean-HTML feedback on directness, accuracy, important omissions, and a better 2–4 sentence oral answer. Do not invent beyond the saved digest.`;const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.15}});f.innerHTML=`<div class="p-5 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-slate-800 leading-relaxed">${Security.sanitizeAI(GeminiService.text(data))}</div>`;}catch(e){f.innerHTML=`<div class="p-5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">Evaluation failed: ${Security.escapeHTML(e?.message || String(e))}</div>`;}finally{b.disabled=false;b.innerHTML='<i class="fas fa-check-double mr-1"></i>Evaluate';}}
             showModel(){const q=this.questions[this.index],f=document.getElementById('case-recit-feedback');if(!q||!f)return;f.classList.remove('hidden');f.innerHTML=`<div class="p-5 rounded-xl bg-emerald-50 border border-emerald-200"><p class="text-xs font-black uppercase tracking-widest text-emerald-700 mb-2">Grounded Model Answer</p><p class="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">${Security.escapeHTML(q.expected)}</p></div>`;}
             next(){if(!this.questions.length)return;this.index=(this.index+1)%this.questions.length;this.renderQuestion();}
         }
@@ -6549,7 +6561,7 @@ const cleanAiJsonResponse = (text) => {
                     <i class="fas fa-exclamation-triangle text-2xl mt-1"></i>
                     <div>
                         <p class="font-bold text-lg mb-1">Failed to generate review.</p>
-                        <p class="text-sm opacity-90">${errorMessage}</p>
+                        <p class="text-sm opacity-90">${Security.escapeHTML(errorMessage)}</p>
                     </div>
                 </div>`;
         };
@@ -8317,7 +8329,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                 const placeholder = document.getElementById('search-placeholder'); if (placeholder) placeholder.remove();
                 
                 const msgId = Date.now();
-                output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-end animate-fade-in"><div class="bg-blue-600 text-white p-4 rounded-xl rounded-tr-none shadow-sm max-w-[85%] text-sm whitespace-pre-wrap leading-relaxed">${query}</div></div><div id="loading-${msgId}" class="mb-4 w-full flex justify-start"><div class="bg-white p-4 rounded-xl rounded-tl-none shadow-sm border border-slate-200 flex items-center gap-3"><div class="loader" style="width: 16px; height: 16px; border-width: 2px;"></div><p class="text-slate-500 text-sm font-medium animate-pulse">Professor Gemini is researching Philippine Law...</p></div></div>`);
+                output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-end animate-fade-in"><div class="bg-blue-600 text-white p-4 rounded-xl rounded-tr-none shadow-sm max-w-[85%] text-sm whitespace-pre-wrap leading-relaxed">${Security.escapeHTML(query)}</div></div><div id="loading-${msgId}" class="mb-4 w-full flex justify-start"><div class="bg-white p-4 rounded-xl rounded-tl-none shadow-sm border border-slate-200 flex items-center gap-3"><div class="loader" style="width: 16px; height: 16px; border-width: 2px;"></div><p class="text-slate-500 text-sm font-medium animate-pulse">Professor Gemini is researching Philippine Law...</p></div></div>`);
                 output.scrollTop = output.scrollHeight; queryInput.value = ''; 
                 
                 try {
@@ -8368,21 +8380,22 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     const rawResponse = GeminiService.text(data);
                     let answerHtml = rawResponse.replace(/^```html\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
                     answerHtml = answerHtml.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>'); // Catch any stray markdown
+                    answerHtml = Security.sanitizeAI(answerHtml);
                     
-                    document.getElementById(`loading-${msgId}`).remove();
+                    document.getElementById(`loading-${msgId}`)?.remove();
                     
                     views.ai_search.chatHistory.push({ role: "user", parts: [{ text: query }] }); 
                     views.ai_search.chatHistory.push({ role: "model", parts: [{ text: rawResponse }] });
                     
                     const plainText = document.createElement('div'); plainText.innerHTML = answerHtml.replace(/<br\s*[\/]?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<li>/gi, '• ').replace(/<\/li>/gi, '\n'); const cleanPlainText = plainText.innerText || plainText.textContent;
                     const historyIndex = views.ai_search.searchHistory.length; views.ai_search.searchHistory.push({ query: query, answerHtml: answerHtml, plainText: cleanPlainText });
-                    const subjectOptions = '<option value="">Select Notebook...</option>' + views.ai_search.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+                    const subjectOptions = '<option value="">Select Notebook...</option>' + views.ai_search.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join('');
                     
                     answerHtml = answerHtml.replace(/<ul>/g, '<ul class="list-disc pl-5 my-3 space-y-2">');
 
                     output.insertAdjacentHTML('beforeend', `<div class="mb-6 w-full flex justify-start animate-fade-in"><div class="bg-white p-5 rounded-xl rounded-tl-none shadow-sm border border-slate-200 max-w-[95%] text-slate-800 leading-relaxed font-serif text-sm group"><h4 class="font-bold text-blue-600 text-[10px] uppercase tracking-wider mb-3 border-b border-slate-100 pb-2"><i class="fas fa-robot mr-1"></i> Professor Gemini</h4>${answerHtml}<div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity"><select id="save-select-${historyIndex}" class="search-subject-dropdown p-1.5 rounded border border-slate-300 text-xs outline-none focus:ring-1 focus:ring-blue-500 max-w-[150px]">${subjectOptions}</select><button onclick="window.appHandlers.saveAiSearchToVault(${historyIndex})" class="bg-violet-50 text-violet-700 hover:bg-violet-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-vault mr-1"></i> Vault</button><button onclick="window.appHandlers.saveAiSearch(${historyIndex})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-save mr-1"></i> Save to Notes</button></div></div></div>`);
                     output.scrollTop = output.scrollHeight;
-                } catch (error) { document.getElementById(`loading-${msgId}`).remove(); output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-start"><div class="p-4 bg-red-50 text-red-700 rounded-xl rounded-tl-none border border-red-200 shadow-sm text-sm">Failed to search: ${error.message}</div></div>`); output.scrollTop = output.scrollHeight; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Ask Gemini'; }
+                } catch (error) { document.getElementById(`loading-${msgId}`)?.remove(); output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-start"><div class="p-4 bg-red-50 text-red-700 rounded-xl rounded-tl-none border border-red-200 shadow-sm text-sm">Failed to search: ${Security.escapeHTML(error?.message || String(error))}</div></div>`); output.scrollTop = output.scrollHeight; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Ask Gemini'; }
             },
             
             formatText: (command, value = null) => { document.execCommand(command, false, value); document.getElementById('note-content-editor').focus(); },
@@ -8460,17 +8473,19 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     
                     outputArea.innerHTML = `
                         <div class="w-full flex justify-between items-center mb-4">
-                            <h4 class="font-bold text-slate-800 text-sm tracking-wider uppercase">Visual Map: ${topic}</h4>
+                            <h4 class="font-bold text-slate-800 text-sm tracking-wider uppercase">Visual Map: ${Security.escapeHTML(topic)}</h4>
                             <div class="flex items-center gap-2">
-                                <button onclick="window.appHandlers.printContent('Issue Tree: ${topic.replace(/'/g, "\\'")}', document.getElementById('rendered-tree-container').innerHTML)" class="text-slate-500 hover:text-blue-600 transition bg-white border border-slate-200 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Print Tree"><i class="fas fa-print"></i></button>
-                                <button onclick="window.appHandlers.downloadTree('${topic.replace(/'/g, "\\'")}')" class="text-slate-500 hover:text-green-600 transition bg-white border border-slate-200 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Download Map"><i class="fas fa-download"></i></button>
+                                <button type="button" id="tree-print-btn" class="text-slate-500 hover:text-blue-600 transition bg-white border border-slate-200 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Print Tree"><i class="fas fa-print"></i></button>
+                                <button type="button" id="tree-download-btn" class="text-slate-500 hover:text-green-600 transition bg-white border border-slate-200 w-9 h-9 flex items-center justify-center rounded-lg shadow-sm" title="Download Map"><i class="fas fa-download"></i></button>
                             </div>
                         </div>
                         <div id="rendered-tree-container" class="mermaid w-full flex justify-center bg-white p-4 rounded border border-slate-100 overflow-x-auto">${svg}</div>
                     `;
+                    document.getElementById('tree-print-btn')?.addEventListener('click', () => window.appHandlers.printContent(`Issue Tree: ${topic}`, document.getElementById('rendered-tree-container')?.innerHTML || ''));
+                    document.getElementById('tree-download-btn')?.addEventListener('click', () => window.appHandlers.downloadTree(topic));
                     
                 } catch(e) { 
-                    outputArea.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center p-8 text-center text-red-500"><i class="fas fa-exclamation-triangle text-4xl mb-4"></i><p class="font-bold">Failed to draw map.</p><p class="text-xs mt-2 text-slate-500">${e.message}</p></div>`; 
+                    outputArea.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center p-8 text-center text-red-500"><i class="fas fa-exclamation-triangle text-4xl mb-4"></i><p class="font-bold">Failed to draw map.</p><p class="text-xs mt-2 text-slate-500">${Security.escapeHTML(e?.message || String(e))}</p></div>`; 
                     console.error(e); 
                 } finally { 
                     btn.disabled = false; 
@@ -8496,11 +8511,12 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     views.mnemonic.generatedTitle = `Mnemonic: ${topic}`; 
                     views.mnemonic.generatedContent = `ACRONYM:\n${parsed.acronym}\n\nSTORY:\n${parsed.story}\n\nORIGINAL ELEMENTS:\n${elements}`;
                     
-                    const cleanAcronym = parsed.acronym.replace(/\\n/g, '<br>').replace(/\n/g, '<br>');
-                    const cleanStory = parsed.story.replace(/\\n/g, '<br>').replace(/\n/g, '<br>');
+                    const mnEsc = value => Security.escapeHTML(String(value ?? '')).replace(/\\n/g, '<br>').replace(/\n/g, '<br>');
+                    const cleanAcronym = mnEsc(parsed.acronym);
+                    const cleanStory = mnEsc(parsed.story);
 
-                    output.innerHTML = `<div class="mb-6 flex gap-3 items-center bg-white p-4 rounded-xl border border-slate-200 shadow-sm sticky top-0 z-10"><select id="mnem-subject-select" class="flex-1 p-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"><option value="">Select Notebook to Save...</option>${views.mnemonic.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}</select><button onclick="window.appHandlers.saveMnemonic()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap"><i class="fas fa-save mr-1"></i> Save to Notebook</button></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-4"><h4 class="font-bold text-blue-800 text-sm uppercase tracking-wider mb-3"><i class="fas fa-font mr-2"></i> Acronym</h4><p class="text-slate-700 leading-relaxed">${cleanAcronym}</p></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200"><h4 class="font-bold text-amber-600 text-sm uppercase tracking-wider mb-3"><i class="fas fa-book-open mr-2"></i> Memory Story</h4><p class="text-slate-800 leading-relaxed font-serif text-lg">${cleanStory}</p></div>`;
-                } catch (error) { output.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg border border-red-200 shadow-sm">Failed to generate: ${error.message}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-magic mr-1"></i> Create Mnemonic'; }
+                    output.innerHTML = `<div class="mb-6 flex gap-3 items-center bg-white p-4 rounded-xl border border-slate-200 shadow-sm sticky top-0 z-10"><select id="mnem-subject-select" class="flex-1 p-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"><option value="">Select Notebook to Save...</option>${views.mnemonic.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join('')}</select><button onclick="window.appHandlers.saveMnemonic()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap"><i class="fas fa-save mr-1"></i> Save to Notebook</button></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-4"><h4 class="font-bold text-blue-800 text-sm uppercase tracking-wider mb-3"><i class="fas fa-font mr-2"></i> Acronym</h4><p class="text-slate-700 leading-relaxed">${cleanAcronym}</p></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200"><h4 class="font-bold text-amber-600 text-sm uppercase tracking-wider mb-3"><i class="fas fa-book-open mr-2"></i> Memory Story</h4><p class="text-slate-800 leading-relaxed font-serif text-lg">${cleanStory}</p></div>`;
+                } catch (error) { output.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg border border-red-200 shadow-sm">Failed to generate: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-magic mr-1"></i> Create Mnemonic'; }
             },
             saveMnemonic: async () => {
                 const subjectSelect = document.getElementById('mnem-subject-select'); const subjectId = subjectSelect.value;
@@ -8837,15 +8853,16 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             deleteDoctrine: (id) => { Modal.show({ title: '<i class="fas fa-trash text-red-500"></i> Delete Doctrine', content: '<p>Are you sure you want to remove this doctrine from your matrix?</p>', submitText: 'Delete', submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg', onSubmit: async () => await AppDB.delete('doctrines', id) }); },
 
             printDoctrine: (article, caseTitle, citation, doctrine, application) => {
+                const esc = value => Security.escapeHTML(value ?? '');
                 const html = `<div style="font-family: serif; max-width: 800px; margin: 0 auto; line-height: 1.6;">
-                    <div style="margin-bottom: 10px;"><span style="background-color: #e2e8f0; padding: 4px 8px; border-radius: 4px; font-family: sans-serif; font-weight: bold; font-size: 12px;">${article}</span></div>
-                    <h1 style="color: #1e3a8a; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; font-size: 26px; margin-bottom: 5px;">${caseTitle}</h1>
-                    <p style="color: #64748b; font-style: italic; margin-top: 0; margin-bottom: 20px;">${citation}</p>
+                    <div style="margin-bottom: 10px;"><span style="background-color: #e2e8f0; padding: 4px 8px; border-radius: 4px; font-family: sans-serif; font-weight: bold; font-size: 12px;">${esc(article)}</span></div>
+                    <h1 style="color: #1e3a8a; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; font-size: 26px; margin-bottom: 5px;">${esc(caseTitle)}</h1>
+                    <p style="color: #64748b; font-style: italic; margin-top: 0; margin-bottom: 20px;">${esc(citation)}</p>
                     <div style="margin-bottom: 20px;">
                         <h3 style="color: #475569; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Core Doctrine</h3>
-                        <p style="font-size: 18px; color: #334155; margin-top: 5px; white-space: pre-wrap;">${doctrine}</p>
+                        <p style="font-size: 18px; color: #334155; margin-top: 5px; white-space: pre-wrap;">${esc(doctrine)}</p>
                     </div>
-                    ${application && application !== '-' && application !== 'undefined' ? `<div><h3 style="color: #475569; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Application / Context</h3><p style="font-size: 16px; color: #475569; margin-top: 5px; white-space: pre-wrap; font-style: italic;">${application}</p></div>` : ''}
+                    ${application && application !== '-' && application !== 'undefined' ? `<div><h3 style="color: #475569; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Application / Context</h3><p style="font-size: 16px; color: #475569; margin-top: 5px; white-space: pre-wrap; font-style: italic;">${esc(application)}</p></div>` : ''}
                 </div>`;
                 window.appHandlers.printContent(`Doctrine - ${caseTitle}`, html);
             },
@@ -8867,15 +8884,16 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                 
                 views.matrix.doctrines.forEach(d => {
                     const appText = d.application ? d.application : '';
+                    const esc = value => Security.escapeHTML(value ?? '');
                     html += `
                     <tr style="border-bottom: 1px solid #e2e8f0; page-break-inside: avoid;">
-                        <td style="padding: 12px 10px; vertical-align: top; font-weight: bold; font-family: sans-serif;">${d.article}</td>
+                        <td style="padding: 12px 10px; vertical-align: top; font-weight: bold; font-family: sans-serif;">${esc(d.article)}</td>
                         <td style="padding: 12px 10px; vertical-align: top;">
-                            <div style="font-weight: bold; color: #1e3a8a;">${d.caseTitle}</div>
-                            <div style="color: #64748b; font-style: italic; font-size: 12px;">${d.citation}</div>
+                            <div style="font-weight: bold; color: #1e3a8a;">${esc(d.caseTitle)}</div>
+                            <div style="color: #64748b; font-style: italic; font-size: 12px;">${esc(d.citation)}</div>
                         </td>
-                        <td style="padding: 12px 10px; vertical-align: top; white-space: pre-wrap;">${d.doctrine}</td>
-                        <td style="padding: 12px 10px; vertical-align: top; white-space: pre-wrap; font-style: italic; color: #475569;">${appText}</td>
+                        <td style="padding: 12px 10px; vertical-align: top; white-space: pre-wrap;">${esc(d.doctrine)}</td>
+                        <td style="padding: 12px 10px; vertical-align: top; white-space: pre-wrap; font-style: italic; color: #475569;">${esc(appText)}</td>
                     </tr>`;
                 });
                 html += `</tbody></table></div>`;
@@ -8893,8 +8911,8 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
     // Build a temporary DOM copy so editor/pasted layout rules cannot break A4 printing.
     const holder = document.createElement('div');
     holder.innerHTML = window.DOMPurify
-        ? DOMPurify.sanitize(String(htmlContent || ''), { USE_PROFILES: { html: true } })
-        : String(htmlContent || '');
+        ? DOMPurify.sanitize(String(htmlContent || ''), { USE_PROFILES: { html: true, svg: true } })
+        : Security.escapeHTML(String(htmlContent || ''));
 
     holder.querySelectorAll('[contenteditable]').forEach(el => el.removeAttribute('contenteditable'));
     holder.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
@@ -11430,7 +11448,7 @@ sendBarExamMessage: async () => {
     if (!message) return;
     input.value = '';
     const chatBody = document.getElementById('bar-exam-chat-body');
-    chatBody.innerHTML += `<div class="flex justify-end"><div class="bg-purple-600 text-white p-3 rounded-lg rounded-tr-none max-w-[80%] text-sm whitespace-pre-wrap">${message}</div></div>`;
+    chatBody.innerHTML += `<div class="flex justify-end"><div class="bg-purple-600 text-white p-3 rounded-lg rounded-tr-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(message)}</div></div>`;
     chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm"><div class="loader" style="width:16px;height:16px;border-width:2px;"></div></div></div>`;
     chatBody.scrollTop = chatBody.scrollHeight;
     
@@ -11441,11 +11459,11 @@ sendBarExamMessage: async () => {
         const responseText = GeminiService.text(data);
         window.appHandlers.barExamHistory.push({ role: "model", parts: [{ text: responseText }] });
         chatBody.lastElementChild.remove();
-        chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${responseText}</div></div>`;
+        chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(responseText)}</div></div>`;
         chatBody.scrollTop = chatBody.scrollHeight;
     } catch (error) {
         chatBody.lastElementChild.remove();
-        chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-red-50 text-red-700 p-3 rounded-lg max-w-[80%] text-sm">${error.message}</div></div>`;
+        chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-red-50 text-red-700 p-3 rounded-lg max-w-[80%] text-sm">${Security.escapeHTML(error?.message || String(error))}</div></div>`;
     }
 },
             linkExistingDigestToCurrentSubject: () => {
@@ -12290,16 +12308,16 @@ await AppDB.add('digests', digestData);
     
     Modal.show({
         title: '<i class="fas fa-edit text-blue-600"></i> Edit Digest',
-        content: `<div><label class="block text-sm font-medium text-slate-700 mb-1">Case Title</label><input type="text" id="dig-title-edit" class="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500" value="${title.replace(/"/g, '&quot;')}"></div>
+        content: `<div><label class="block text-sm font-medium text-slate-700 mb-1">Case Title</label><input type="text" id="dig-title-edit" class="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500" value="${Security.escapeHTML(title || '')}"></div>
         <div class="mt-3 grid grid-cols-2 gap-2">
             <div><label class="block text-sm font-medium text-slate-700 mb-1">Notebook</label><select id="dig-subj-edit" class="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500 bg-white">${subjectOptions}</select></div>
-            <div><label class="block text-sm font-medium text-slate-700 mb-1">Topic/Article</label><input type="text" id="dig-topic-edit" placeholder="e.g. Art 1156" class="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500" value="${topic.replace(/"/g, '&quot;')}"></div>
+            <div><label class="block text-sm font-medium text-slate-700 mb-1">Topic/Article</label><input type="text" id="dig-topic-edit" placeholder="e.g. Art 1156" class="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500" value="${Security.escapeHTML(topic || '')}"></div>
         </div>
-        <div class="mt-2"><label class="block text-sm font-medium text-amber-700 mb-1"><i class="fas fa-bolt mr-1"></i>Recitation Gist (Facts • Issue • Ruling • Ratio)</label><textarea id="dig-gist-edit" rows="2" class="w-full border border-amber-200 bg-amber-50 rounded-lg p-2 outline-none resize-none focus:ring-2 focus:ring-amber-500" placeholder="e.g. Minors sued to cancel TLAs...">${decodeHtml(gist)}</textarea></div>
-        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Facts</label><textarea id="dig-facts-edit" rows="2" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${decodeHtml(facts)}</textarea></div>
-        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Issue</label><textarea id="dig-issue-edit" rows="3" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${decodeHtml(issue)}</textarea></div>
-        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Ruling</label><textarea id="dig-ruling-edit" rows="3" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${decodeHtml(ruling)}</textarea></div>
-        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Ratio Decidendi</label><textarea id="dig-ratio-edit" rows="5" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${decodeHtml(ratioDecidendi)}</textarea></div>`,
+        <div class="mt-2"><label class="block text-sm font-medium text-amber-700 mb-1"><i class="fas fa-bolt mr-1"></i>Recitation Gist (Facts • Issue • Ruling • Ratio)</label><textarea id="dig-gist-edit" rows="2" class="w-full border border-amber-200 bg-amber-50 rounded-lg p-2 outline-none resize-none focus:ring-2 focus:ring-amber-500" placeholder="e.g. Minors sued to cancel TLAs...">${Security.escapeHTML(decodeHtml(gist || ''))}</textarea></div>
+        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Facts</label><textarea id="dig-facts-edit" rows="2" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${Security.escapeHTML(decodeHtml(facts || ''))}</textarea></div>
+        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Issue</label><textarea id="dig-issue-edit" rows="3" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${Security.escapeHTML(decodeHtml(issue || ''))}</textarea></div>
+        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Ruling</label><textarea id="dig-ruling-edit" rows="3" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${Security.escapeHTML(decodeHtml(ruling || ''))}</textarea></div>
+        <div class="mt-2"><label class="block text-sm font-medium text-slate-700 mb-1">Ratio Decidendi</label><textarea id="dig-ratio-edit" rows="5" class="w-full border border-slate-300 rounded-lg p-2 outline-none resize-y focus:ring-2 focus:ring-blue-500">${Security.escapeHTML(decodeHtml(ratioDecidendi || ''))}</textarea></div>`,
         submitText: 'Save Changes',
         submitClass: 'px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-bold transition shadow-sm',
         onSubmit: async () => {
@@ -13270,30 +13288,31 @@ await AppDB.add('digests', digestData);
                 });
             },
            printDigest: (title, subject, topic, facts, issue, ruling, notes) => {
+                const esc = value => Security.escapeHTML(value ?? '');
                 const html = `<div style="font-family: serif; max-width: 800px; margin: 0 auto; line-height: 1.6;">
-                    <h1 style="color: #1e3a8a; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; font-size: 26px; margin-bottom: 5px;">${title}</h1>
+                    <h1 style="color: #1e3a8a; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; font-size: 26px; margin-bottom: 5px;">${esc(title)}</h1>
                     <p style="color: #64748b; font-style: italic; margin-top: 0; margin-bottom: 20px;">
-                        <strong>Subject:</strong> ${subject} ${topic ? `&nbsp;|&nbsp; <strong>Topic:</strong> ${topic}` : ''}
+                        <strong>Subject:</strong> ${esc(subject)} ${topic ? `&nbsp;|&nbsp; <strong>Topic:</strong> ${esc(topic)}` : ''}
                     </p>
                     
                     <div style="margin-bottom: 20px;">
                         <h3 style="color: #475569; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Facts</h3>
-                        <p style="font-size: 16px; color: #334155; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${facts}</p>
+                        <p style="font-size: 16px; color: #334155; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${esc(facts)}</p>
                     </div>
                     
                     <div style="margin-bottom: 20px;">
                         <h3 style="color: #475569; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Issue</h3>
-                        <p style="font-size: 16px; color: #334155; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${issue}</p>
+                        <p style="font-size: 16px; color: #334155; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${esc(issue)}</p>
                     </div>
                     
                     <div style="margin-bottom: 20px;">
                         <h3 style="color: #475569; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Ruling</h3>
-                        <p style="font-size: 16px; color: #334155; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${ruling}</p>
+                        <p style="font-size: 16px; color: #334155; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${esc(ruling)}</p>
                     </div>
                     
                     ${notes && notes !== 'undefined' ? `<div style="margin-top: 25px; padding: 15px; background-color: #fef3c7; border-radius: 8px;">
                         <h3 style="color: #b45309; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; margin-top: 0;">My Notes</h3>
-                        <p style="font-size: 14px; color: #78350f; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${notes}</p>
+                        <p style="font-size: 14px; color: #78350f; margin-top: 5px; white-space: pre-wrap; text-align: justify;">${esc(notes)}</p>
                     </div>` : ''}
                 </div>`;
                 window.appHandlers.printContent(`Digest - ${title}`, html);
@@ -13301,10 +13320,10 @@ await AppDB.add('digests', digestData);
             openDigestNotes: (id, title, existingNotes) => {
                 const decodeHtml = (html) => { const txt = document.createElement("textarea"); txt.innerHTML = html; return txt.value; };
                 Modal.show({
-                    title: `<i class="fas fa-sticky-note text-amber-500"></i> Notes: ${title}`,
+                    title: `<i class="fas fa-sticky-note text-amber-500"></i> Notes: ${Security.escapeHTML(title || 'Digest')}`,
                     content: `<div>
                                 <label class="block text-sm font-medium text-slate-700 mb-2">Class Recitation Notes / Synthesis</label>
-                                <textarea id="digest-notes-input" rows="6" class="w-full border border-slate-300 rounded-lg p-3 outline-none focus:ring-2 focus:ring-amber-500 resize-none shadow-inner" placeholder="Add professor's comments, mnemonics, or key takeaways here...">${decodeHtml(existingNotes)}</textarea>
+                                <textarea id="digest-notes-input" rows="6" class="w-full border border-slate-300 rounded-lg p-3 outline-none focus:ring-2 focus:ring-amber-500 resize-none shadow-inner" placeholder="Add professor's comments, mnemonics, or key takeaways here...">${Security.escapeHTML(decodeHtml(existingNotes || ''))}</textarea>
                               </div>`,
                     submitText: 'Save Notes',
                     submitClass: 'px-5 py-2 bg-amber-500 text-white rounded-lg hover:bg-amber-600 text-sm font-bold transition shadow-sm',
@@ -14370,7 +14389,7 @@ generateReview: async () => {
                     <div class="card-inner flex flex-col h-full justify-between">
                         <div>
                             <span class="text-[10px] text-blue-600 font-bold uppercase mb-3 block tracking-widest">Card ${i+1} / Question</span>
-                            <p class="serif-text font-semibold text-slate-800 leading-snug">${card.front}</p>
+                            <p class="serif-text font-semibold text-slate-800 leading-snug">${Security.escapeHTML(card.front)}</p>
                         </div>
                         <div class="mt-4 pt-3 border-t border-slate-100 text-center">
                             <p class="text-xs text-slate-400 group-hover:text-amber-600 transition">(Click to reveal answer)</p>
@@ -14382,7 +14401,7 @@ generateReview: async () => {
                     <div class="card-back hidden animate-fade-in flex flex-col h-full justify-between">
                         <div>
                             <span class="text-[10px] text-green-600 font-bold uppercase mb-3 block tracking-widest">Answer</span>
-                            <p class="text-sm text-slate-700 leading-relaxed">${card.back}</p>
+                            <p class="text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(card.back)}</p>
                         </div>
                         <div class="mt-4 pt-3 border-t border-slate-100 text-center">
                             <p class="text-xs text-slate-400 group-hover:text-blue-600 transition">(Click to flip back)</p>
@@ -14414,7 +14433,7 @@ generateReview: async () => {
                 html += `
                     <div class="mb-10">
                         <h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4>
-                        <p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${item.question}</p>
+                        <p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(item.question)}</p>
                         
                         <textarea id="live-exam-answer-${i}" 
                             class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" 
@@ -14433,7 +14452,7 @@ generateReview: async () => {
                             <summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none">
                                 <i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer
                             </summary>
-                            <div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${item.suggested_answer}</div>
+                            <div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(item.suggested_answer)}</div>
                         </details>
                     </div>
                     ${i !== parsedData.length - 1 ? '<hr class="my-8 border-slate-200">' : ''}`;
@@ -14455,7 +14474,7 @@ generateReview: async () => {
         window.appHandlers.pdfText = '';
     }
 },
-            evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100%. Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const scoreMatch = rawFeedback.match(/(?:score[^0-9]{0,10})?(100|[1-9]?[0-9])\s*%/i); if(scoreMatch){ StudyEngine.recordAttempt({sourceType:'mock_exam',subjectName:'General',topic:reviewData.question?.slice(0,80)||'Mock Exam',score:Number(scoreMatch[1]),detail:'Mock Review'}); } resultDiv.innerHTML = `<div class="p-5 bg-blue-50 border border-blue-200 rounded-xl shadow-inner text-sm text-slate-800 leading-relaxed font-sans mt-2"><h5 class="font-bold text-blue-800 mb-3 border-b border-blue-200 pb-2 uppercase tracking-wider text-xs"><i class="fas fa-marker mr-1"></i> Professor's Feedback</h5>${feedback}</div>`; } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${error.message}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
+            evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100%. Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const scoreMatch = rawFeedback.match(/(?:score[^0-9]{0,10})?(100|[1-9]?[0-9])\s*%/i); if(scoreMatch){ StudyEngine.recordAttempt({sourceType:'mock_exam',subjectName:'General',topic:reviewData.question?.slice(0,80)||'Mock Exam',score:Number(scoreMatch[1]),detail:'Mock Review'}); } resultDiv.innerHTML = `<div class="p-5 bg-blue-50 border border-blue-200 rounded-xl shadow-inner text-sm text-slate-800 leading-relaxed font-sans mt-2"><h5 class="font-bold text-blue-800 mb-3 border-b border-blue-200 pb-2 uppercase tracking-wider text-xs"><i class="fas fa-marker mr-1"></i> Professor's Feedback</h5>${feedback}</div>`; } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
           rateFlashcard: async (reviewId, cardIndex, quality) => { 
     try { 
         const reviewContent = window.appHandlers.savedReviewData[reviewId]; 
