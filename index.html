@@ -1032,10 +1032,11 @@ let currentUser = null;
 
         const DEFAULT_NOTE_SECTIONS = [
             { id: 'dashboard', order: 0, label: 'Overview', icon: 'fa-chart-pie' },
-            { id: 'class_notes', order: 1, label: 'Class Notes', icon: 'fa-pen-to-square' },
-            { id: 'codal_provisions', order: 2, label: 'Codal Provisions', icon: 'fa-scale-balanced' },
-            { id: 'case_digests', order: 3, label: 'Case Analysis Notes', icon: 'fa-gavel' },
-            { id: 'master_outline', order: 4, label: 'Master Reviewer', icon: 'fa-sitemap' }
+            { id: 'lessons', order: 1, label: 'Lessons', icon: 'fa-book-open-reader' },
+            { id: 'class_notes', order: 2, label: 'Class Notes', icon: 'fa-pen-to-square' },
+            { id: 'codal_provisions', order: 3, label: 'Codal Provisions', icon: 'fa-scale-balanced' },
+            { id: 'case_digests', order: 4, label: 'Case Analysis Notes', icon: 'fa-gavel' },
+            { id: 'master_outline', order: 5, label: 'Master Reviewer', icon: 'fa-sitemap' }
         ];
 
         const NOTE_TEMPLATES = {
@@ -3124,6 +3125,505 @@ async ocrPdf(file, onProgress = () => {}) {
 };
 
         // ============================================================
+        // SUBJECT LESSONS — ADVANCE READING FROM MATERIALS + SYLLABUS
+        // ============================================================
+        const LessonProgress = {
+            ensure() {
+                let overlay = document.getElementById('lesson-progress-overlay');
+                if (overlay) return overlay;
+                overlay = document.createElement('div');
+                overlay.id = 'lesson-progress-overlay';
+                overlay.className = 'fixed inset-0 z-[350] hidden items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4';
+                overlay.innerHTML = `
+                    <div class="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+                        <div class="bg-gradient-to-r from-rose-700 to-slate-900 px-6 py-5 text-white">
+                            <p class="text-[10px] uppercase tracking-[.22em] text-rose-200 font-black">Subject Lessons</p>
+                            <h3 class="text-xl font-black mt-1">Preparing Advance Reading</h3>
+                        </div>
+                        <div class="p-6">
+                            <p id="lesson-progress-label" class="font-bold text-slate-700">Preparing lesson sources…</p>
+                            <p id="lesson-progress-detail" class="text-xs text-slate-500 mt-1">Please keep this page open.</p>
+                            <div class="h-2.5 bg-slate-100 rounded-full overflow-hidden mt-5">
+                                <div id="lesson-progress-bar" class="h-full bg-rose-600 transition-all duration-200" style="width:4%"></div>
+                            </div>
+                            <p id="lesson-progress-percent" class="text-right text-xs font-bold text-slate-500 mt-2">4%</p>
+                        </div>
+                    </div>`;
+                document.body.appendChild(overlay);
+                return overlay;
+            },
+            show(label = 'Preparing lesson sources…', detail = 'Please keep this page open.', percent = 4) {
+                const overlay = this.ensure();
+                overlay.classList.remove('hidden');
+                overlay.classList.add('flex');
+                this.update(label, detail, percent);
+            },
+            update(label, detail = '', percent = 0) {
+                const overlay = this.ensure();
+                const labelEl = document.getElementById('lesson-progress-label');
+                const detailEl = document.getElementById('lesson-progress-detail');
+                const barEl = document.getElementById('lesson-progress-bar');
+                const pctEl = document.getElementById('lesson-progress-percent');
+                const safePercent = Math.max(0, Math.min(100, Number(percent || 0)));
+                if (labelEl) labelEl.textContent = label || 'Working…';
+                if (detailEl) detailEl.textContent = detail || '';
+                if (barEl) barEl.style.width = `${safePercent}%`;
+                if (pctEl) pctEl.textContent = `${Math.round(safePercent)}%`;
+            },
+            hide() {
+                const overlay = document.getElementById('lesson-progress-overlay');
+                if (!overlay) return;
+                overlay.classList.add('hidden');
+                overlay.classList.remove('flex');
+            }
+        };
+
+        const LessonUtils = {
+            collectionName: 'lessons',
+
+            cleanText(value, max = 8000) {
+                return String(value ?? '')
+                    .replace(/\r\n/g, '\n')
+                    .replace(/[ \t]+\n/g, '\n')
+                    .replace(/\n{3,}/g, '\n\n')
+                    .trim()
+                    .slice(0, max);
+            },
+
+            cleanInline(value, max = 600) {
+                return this.cleanText(value, max).replace(/\s+/g, ' ').trim();
+            },
+
+            asList(value) {
+                return Array.isArray(value) ? value : [];
+            },
+
+            sortLessons(lessons = []) {
+                return [...(lessons || [])].sort((a, b) => {
+                    const diff = Number(a.order || 0) - Number(b.order || 0);
+                    if (diff) return diff;
+                    return String(a.heading || '').localeCompare(String(b.heading || ''), undefined, { numeric: true, sensitivity: 'base' });
+                });
+            },
+
+            parseJson(raw) {
+                let text = String(raw || '')
+                    .replace(/^```(?:json)?\s*/i, '')
+                    .replace(/\s*```\s*$/i, '')
+                    .trim();
+                const tryParse = value => {
+                    try { return JSON.parse(value); } catch (_) { return null; }
+                };
+                let parsed = tryParse(text);
+                if (parsed) return parsed;
+                const starts = [text.indexOf('{'), text.indexOf('[')].filter(index => index >= 0);
+                if (starts.length) {
+                    const start = Math.min(...starts);
+                    const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+                    if (end > start) {
+                        parsed = tryParse(text.slice(start, end + 1));
+                        if (parsed) return parsed;
+                    }
+                }
+                throw new Error('The AI returned an unreadable lesson format. Please try again.');
+            },
+
+            async collectSources() {
+                const view = views.subject_notebook || {};
+                const readyMaterials = (view.materialsData || []).filter(material => (material.extractionStatus || material.status) === 'ready');
+                const materials = [];
+                for (const material of readyMaterials) {
+                    try {
+                        const chunks = await MaterialUtils.getChunks(material.id);
+                        if (chunks.length) materials.push({ material, chunks });
+                    } catch (error) {
+                        console.warn('Lesson source skipped:', material.title || material.filename, error);
+                    }
+                }
+                const syllabus = (view.syllabusData || [])
+                    .map(item => this.cleanInline(item?.title || '', 240))
+                    .filter(Boolean);
+                return { readyMaterials, materials, syllabus };
+            },
+
+            selectChunksForQuery(materialEntries = [], query = '', limit = 8, maxCharacters = 36000, includeDistributed = false) {
+                if (!materialEntries.length) return [];
+                const keywords = MaterialUtils.tokenize(query || '');
+                const selected = [];
+                const seen = new Set();
+                const add = item => {
+                    const key = `${item.material.id || item.material.title || 'material'}:${item.chunk.id || item.chunk.order || item.index}`;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    selected.push(item);
+                };
+
+                if (keywords.length) {
+                    const scored = [];
+                    materialEntries.forEach(({ material, chunks }, mIndex) => {
+                        (chunks || []).forEach((chunk, index) => {
+                            const lower = String(chunk.text || '').toLowerCase();
+                            let score = 0;
+                            keywords.forEach(keyword => {
+                                const matches = lower.split(keyword).length - 1;
+                                if (matches > 0) score += Math.min(matches, 8) * (keyword.length > 6 ? 3 : 2);
+                            });
+                            const phrase = String(query || '').trim().toLowerCase();
+                            if (phrase.length > 8 && lower.includes(phrase)) score += 20;
+                            if (score > 0) scored.push({ material, chunk, score, mIndex, index });
+                        });
+                    });
+                    scored
+                        .sort((a, b) => b.score - a.score || a.mIndex - b.mIndex || a.index - b.index)
+                        .slice(0, Math.max(limit * 2, limit + 4))
+                        .forEach(add);
+                }
+
+                if (includeDistributed || !selected.length) {
+                    const perMaterial = Math.max(1, Math.ceil(limit / materialEntries.length));
+                    materialEntries.forEach(({ material, chunks }, mIndex) => {
+                        const list = chunks || [];
+                        if (!list.length) return;
+                        for (let i = 0; i < perMaterial; i++) {
+                            const index = perMaterial === 1 ? 0 : Math.round(i * (list.length - 1) / (perMaterial - 1));
+                            add({ material, chunk: list[index], score: 0, mIndex, index });
+                        }
+                    });
+                }
+
+                const picked = [];
+                let usedCharacters = 0;
+                for (const item of selected) {
+                    if (picked.length >= limit) break;
+                    const length = String(item.chunk?.text || '').length;
+                    if (picked.length && usedCharacters + length > maxCharacters) continue;
+                    picked.push(item);
+                    usedCharacters += length;
+                }
+                return picked;
+            },
+
+            formatChunks(picked = [], perChunkLimit = 9000) {
+                return picked.map(item => {
+                    const title = item.material.title || item.material.filename || 'Uploaded Material';
+                    const page = MaterialUtils.pageLabel(item.chunk);
+                    let text = String(item.chunk.text || '').trim();
+                    if (text.length > perChunkLimit) text = `${text.slice(0, perChunkLimit)}…`;
+                    return `SOURCE: ${title} (${page})\n${text}`;
+                }).join('\n\n---\n\n').trim();
+            },
+
+            sourcesFromChunks(picked = []) {
+                const map = new Map();
+                picked.forEach(item => {
+                    const title = item.material.title || item.material.filename || 'Uploaded Material';
+                    const key = item.material.id || title;
+                    if (!map.has(key)) map.set(key, { title, pages: new Set() });
+                    MaterialUtils.sourcePages([item.chunk]).forEach(page => map.get(key).pages.add(page));
+                });
+                return [...map.values()].map(source => ({
+                    title: source.title,
+                    pages: [...source.pages].sort((a, b) => a - b)
+                })).slice(0, 8);
+            },
+
+            describeSources(sources = []) {
+                if (!sources.length) return '';
+                return `Sources: ${sources.map(source => `${source.title}${source.pages?.length ? ` (pp. ${source.pages.join(', ')})` : ''}`).join('; ')}`.slice(0, 480);
+            },
+
+            normalizePlan(raw, maxLessons = 5) {
+                const source = raw && typeof raw === 'object' ? raw : {};
+                const items = Array.isArray(source.lessons) ? source.lessons
+                    : Array.isArray(source.lesson_plan) ? source.lesson_plan
+                    : Array.isArray(source.topics) ? source.topics
+                    : Array.isArray(raw) ? raw : [];
+                const seen = new Set();
+                const plans = [];
+                for (const item of items) {
+                    const record = typeof item === 'string' ? { heading: item } : (item || {});
+                    const heading = this.cleanInline(record.heading || record.title || record.topic || '', 180);
+                    if (!heading) continue;
+                    const key = heading.toLowerCase();
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    plans.push({
+                        heading,
+                        provision: this.cleanInline(record.provision || record.reference || record.citation || '', 120),
+                        focus: this.cleanInline(record.focus || record.scope || record.description || '', 500)
+                    });
+                    if (plans.length >= maxLessons) break;
+                }
+                return plans;
+            },
+
+            normalizeRuleItems(raw) {
+                return this.asList(raw).slice(0, 8).map(item => {
+                    if (typeof item === 'string') return { title: '', basis: '', text: this.cleanText(item, 1600) };
+                    const record = item || {};
+                    return {
+                        title: this.cleanInline(record.title || record.name || record.exception || record.rule || '', 240),
+                        basis: this.cleanInline(record.basis || record.legalBasis || record.legal_basis || record.authority || '', 240),
+                        text: this.cleanText(record.text || record.description || record.explanation || record.effect || '', 1800)
+                    };
+                }).filter(item => item.title || item.text);
+            },
+
+            normalizeDraft(raw, plan = {}, meta = {}) {
+                const src = raw && typeof raw === 'object' ? raw : {};
+                const heading = this.cleanInline(src.heading || src.title || plan.heading || 'Untitled Lesson', 180);
+                const provision = this.cleanInline(src.provision || src.reference || plan.provision || '', 120);
+                const generalRule = this.cleanText(src.generalRule || src.general_rule || src.rule || plan.focus || '', 4000);
+
+                const elements = this.asList(src.elements || src.requisites || src.elementsRequisites).slice(0, 12).map(item => {
+                    if (typeof item === 'string') return { title: '', explanation: this.cleanText(item, 1400) };
+                    const record = item || {};
+                    return {
+                        title: this.cleanInline(record.title || record.element || record.name || '', 240),
+                        explanation: this.cleanText(record.explanation || record.text || record.description || '', 1600)
+                    };
+                }).filter(item => item.title || item.explanation);
+
+                const exceptions = this.normalizeRuleItems(src.exceptions);
+                const exceptionsToExceptions = this.normalizeRuleItems(src.exceptionsToExceptions || src.exceptions_to_exceptions);
+
+                const illustrations = this.asList(src.illustrations || src.illustration || src.examples).slice(0, 4).map(item => {
+                    if (typeof item === 'string') return { title: '', situation: this.cleanText(item, 1800), answer: '', application: '' };
+                    const record = item || {};
+                    return {
+                        title: this.cleanInline(record.title || record.name || '', 200),
+                        situation: this.cleanText(record.situation || record.scenario || record.facts || record.question || record.text || '', 2000),
+                        answer: this.cleanText(record.answer || record.ruling || record.conclusion || '', 2000),
+                        application: this.cleanText(record.application || record.explanation || record.analysis || record.howApplied || '', 2600)
+                    };
+                }).filter(item => item.situation || item.answer || item.application);
+
+                const relatedProvisions = this.asList(src.relatedProvisions || src.related_provisions || src.relatedRules).slice(0, 8).map(item => {
+                    if (typeof item === 'string') return { label: 'Related provision', description: this.cleanInline(item, 600), application: '' };
+                    const record = item || {};
+                    return {
+                        label: this.cleanInline(record.label || record.provision || record.reference || record.citation || '', 120),
+                        description: this.cleanInline(record.description || record.text || record.title || record.summary || '', 700),
+                        application: this.cleanText(record.application || record.howApplied || record.how_applied || record.effect || '', 1400)
+                    };
+                }).filter(item => item.label && (item.description || item.application));
+
+                const drills = this.asList(src.drills || src.enumerationDrills || src.enumeration_drills).slice(0, 3).map(item => {
+                    const record = item && typeof item === 'object' ? item : {};
+                    const rawItems = this.asList(record.items || record.elements || record.enumerations)
+                        .map(entry => typeof entry === 'string' ? this.cleanInline(entry, 500) : this.cleanInline(entry?.text || entry?.title || '', 500))
+                        .filter(Boolean)
+                        .slice(0, 15);
+                    return {
+                        title: this.cleanInline(record.title || record.topic || 'Key enumeration', 240),
+                        provision: this.cleanInline(record.provision || record.reference || '', 120),
+                        items: rawItems,
+                        memoryAid: this.cleanInline(record.memoryAid || record.memory_aid || '', 500)
+                    };
+                }).filter(drill => drill.items.length >= 2);
+
+                const keyPoints = this.asList(src.keyPoints || src.key_points || src.takeaways)
+                    .map(item => this.cleanInline(item, 600)).filter(Boolean).slice(0, 6);
+
+                const sourceMaterials = Array.isArray(meta.sourceMaterials) ? meta.sourceMaterials : [];
+                const aiSourceNote = this.cleanInline(src.sourceNote || src.source_note || '', 500);
+                const sourceNote = sourceMaterials.length ? (aiSourceNote || this.describeSources(sourceMaterials)) : '';
+
+                return {
+                    subjectId: meta.subjectId || '',
+                    semesterId: meta.semesterId || null,
+                    order: Number(meta.order || 0),
+                    heading,
+                    provision,
+                    generalRule,
+                    elements,
+                    exceptions,
+                    exceptionsToExceptions,
+                    codalText: this.cleanText(src.codalText || src.codal_text || src.provisionText || '', 6000),
+                    illustrations,
+                    relatedProvisions,
+                    drills,
+                    keyPoints,
+                    memoryAid: this.cleanInline(src.memoryAid || src.memory_aid || '', 500),
+                    sourceNote,
+                    generationFocus: this.cleanInline(meta.focus || '', 500),
+                    sourceMaterials,
+                    sourceSyllabusCount: Number(meta.syllabusCount || 0),
+                    notes: '',
+                    notesUpdated: null,
+                    generated: true
+                };
+            },
+
+            buildLessonPrompt({ subjectName, plan, focus, syllabusBlock, lessonContext }) {
+                return `You are an expert Philippine law professor writing an advance-reading lesson for a law student before class.
+
+SUBJECT: ${subjectName || 'Law Subject'}
+LESSON HEADING: ${plan.heading}
+PROVISION / REFERENCE: ${plan.provision || '(derive from the lesson heading)'}
+LESSON FOCUS: ${plan.focus || plan.heading}
+REQUESTED COVERAGE: ${focus || '(follow the syllabus and uploaded materials)'}
+
+SYLLABUS CONTEXT:
+${syllabusBlock || '(none)'}
+
+UPLOADED MATERIAL EXCERPTS:
+${lessonContext || '(no matching excerpt — rely on accurate Philippine law and clearly note verification where uncertain)'}
+
+THE STUDENT NEEDS:
+- General Rule: the controlling rule in clear, exam-ready terms.
+- Elements: requisites/elements/conditions, each with a short explanation. Return [] only if the provision truly has no elements.
+- Exceptions: recognized exceptions, if any. Each needs title, basis, and text. Return [] if none.
+- Exceptions to Exceptions: situations where an exception itself does not apply, if any. Each needs title, basis, and text. Return [] if none.
+- Illustrations: 1-2 practical situations applying the doctrine. Each needs situation, answer, and application explaining rule -> elements -> conclusion.
+- Related Provisions: genuinely related rules, laws, or issuances, each with a label, short description, and how it applies to this lesson.
+- Codal Text: exact or closest reliable text of the provision for the collapsible "Read the codal text". If you cannot state it reliably, write "Verify the exact wording against the official codal."
+- Enumeration Drill: 1-2 recitation drills for the key enumerations (elements, exceptions, requisites), each with title, provision, items, and memoryAid. Return [] if there is nothing enumerable.
+- Key Points: 2-5 concise bullet takeaways.
+- Memory Aid: one short mnemonic or recall cue, or "" if none.
+- Source Note: one short sentence naming the uploaded material(s) actually used, or "" if none. Never claim a source says something it does not.
+
+ACCURACY AND STYLE RULES:
+1. Use Philippine law and well-established Supreme Court doctrine. Never fabricate cases, G.R. numbers, dates, ponentes, or quotations. If an authority is uncertain, omit the citation or say "verify".
+2. Prefer the uploaded excerpts for the lesson's emphasis, examples, and coverage; never contradict controlling law.
+3. Plain text only inside JSON values: no HTML, no Markdown symbols (no **, #, or backticks). Newlines inside longer strings are allowed.
+4. Be accurate and concise enough for advance reading; this is not a treatise.
+5. Empty lists must be []; never use null.
+
+Return ONLY valid JSON in this exact shape:
+{
+  "heading": "...",
+  "provision": "...",
+  "generalRule": "...",
+  "elements": [{"title": "...", "explanation": "..."}],
+  "exceptions": [{"title": "...", "basis": "...", "text": "..."}],
+  "exceptionsToExceptions": [{"title": "...", "basis": "...", "text": "..."}],
+  "codalText": "...",
+  "illustrations": [{"title": "...", "situation": "...", "answer": "...", "application": "..."}],
+  "relatedProvisions": [{"label": "...", "description": "...", "application": "..."}],
+  "drills": [{"title": "...", "provision": "...", "items": ["..."], "memoryAid": "..."}],
+  "keyPoints": ["..."],
+  "memoryAid": "...",
+  "sourceNote": "..."
+}`;
+            },
+
+            async generateLessons({ subjectId, subjectName, focus = '', maxLessons = 5, replace = false, onProgress = () => {} } = {}) {
+                const apiKey = localStorage.getItem('gemini_api_key') || '';
+                if (!apiKey) throw new Error('Please set your Gemini API Key in AI Settings first.');
+
+                const view = views.subject_notebook;
+                const sources = await this.collectSources();
+                if (!sources.readyMaterials.length && !sources.syllabus.length && !focus) {
+                    throw new Error('Upload a searchable material or add a syllabus topic first, or enter a specific coverage/focus.');
+                }
+
+                onProgress(
+                    'Reading uploaded materials and syllabus…',
+                    `${sources.readyMaterials.length} ready material${sources.readyMaterials.length === 1 ? '' : 's'} • ${sources.syllabus.length} syllabus topic${sources.syllabus.length === 1 ? '' : 's'}`,
+                    8
+                );
+
+                const planPicked = this.selectChunksForQuery(sources.materials, focus, 9, 42000, true);
+                const planContext = this.formatChunks(planPicked, 9000);
+                const allSyllabus = sources.syllabus.slice(0, 80).map((title, index) => `${index + 1}. ${title}`).join('\n');
+                const planPrompt = `You are an expert Philippine law professor planning advance-reading lessons for a law student before class.
+
+SUBJECT: ${subjectName || 'Law Subject'}
+SYLLABUS TOPICS:
+${allSyllabus || '(none)'}
+
+REQUESTED COVERAGE / FOCUS:
+${focus || '(not specified — cover the syllabus and uploaded materials in a logical order)'}
+
+UPLOADED MATERIAL EXCERPTS (sampled from the student's searchable materials):
+${planContext || '(no searchable material excerpts available)'}
+
+TASK:
+1. Plan up to ${maxLessons} lessons. Create ${maxLessons} lessons when the available coverage supports it; create fewer only when the sources genuinely cover fewer units.
+2. Each lesson must cover ONE specific section, article, rule, or tightly connected provision cluster that a professor would discuss as one unit.
+3. If a focus is given, cover it thoroughly and in order. Otherwise, follow the syllabus order first, then fill gaps from the uploaded materials.
+4. Do not invent topics unsupported by the focus, syllabus, uploaded materials, or Philippine law. Do not create lessons for review tips, study schedules, or administrative matters.
+5. Format headings like "Civil Code Art. 1156 — Definition of obligation" or "SRC Sec. 8 — Requirement of registration of securities".
+6. "focus" states the exact coverage of the lesson for the next writing step.
+
+Return ONLY valid JSON in this exact shape:
+{"lessons":[{"heading":"...","provision":"...","focus":"..."}]}`;
+
+                const planData = await GeminiService.generate(apiKey, {
+                    contents: [{ role: 'user', parts: [{ text: planPrompt }] }],
+                    generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
+                });
+                const plans = this.normalizePlan(this.parseJson(GeminiService.text(planData)), maxLessons);
+                if (!plans.length) throw new Error('Gemini could not plan any lessons from the available sources.');
+
+                const results = [];
+                for (let index = 0; index < plans.length; index++) {
+                    const plan = plans[index];
+                    onProgress(
+                        `Writing lesson ${index + 1} of ${plans.length}…`,
+                        plan.heading,
+                        15 + Math.round((index / plans.length) * 72)
+                    );
+                    const query = [plan.heading, plan.provision, plan.focus, focus].filter(Boolean).join(' ');
+                    const lessonPicked = this.selectChunksForQuery(sources.materials, query, 6, 30000);
+                    const lessonContext = this.formatChunks(lessonPicked, 9000);
+                    const sourceMaterials = this.sourcesFromChunks(lessonPicked.length ? lessonPicked : planPicked);
+                    const prompt = this.buildLessonPrompt({
+                        subjectName,
+                        plan,
+                        focus,
+                        syllabusBlock: sources.syllabus.slice(0, 50).map((title, i) => `${i + 1}. ${title}`).join('\n'),
+                        lessonContext
+                    });
+                    const data = await GeminiService.generate(apiKey, {
+                        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                        generationConfig: { responseMimeType: 'application/json', temperature: 0.25 }
+                    });
+                    const raw = this.parseJson(GeminiService.text(data));
+                    const record = this.normalizeDraft(raw, plan, {
+                        subjectId,
+                        semesterId: AppState.activeSemesterId || null,
+                        order: index,
+                        focus,
+                        sourceMaterials,
+                        syllabusCount: sources.syllabus.length
+                    });
+                    if (!record.generalRule && !record.elements.length) {
+                        throw new Error(`Lesson "${plan.heading}" returned no usable content. Please try again.`);
+                    }
+                    results.push(record);
+                }
+
+                onProgress('Saving lessons…', `${results.length} lesson${results.length === 1 ? '' : 's'} ready to save.`, 94);
+                const existing = this.sortLessons(view.lessonsData || []);
+                const startOrder = existing.length ? Math.max(...existing.map(lesson => Number(lesson.order || 0))) + 1 : 0;
+                const saved = [];
+                for (let index = 0; index < results.length; index++) {
+                    const order = replace ? index : startOrder + index;
+                    const payload = {
+                        ...results[index],
+                        order,
+                        created: serverTimestamp(),
+                        updated: serverTimestamp()
+                    };
+                    const ref = await AppDB.add(this.collectionName, payload);
+                    saved.push({ ...results[index], id: ref.id, order });
+                }
+                if (replace) {
+                    for (const lesson of existing) {
+                        await AppDB.delete(this.collectionName, lesson.id);
+                    }
+                }
+                view.lessonsData = this.sortLessons(replace ? saved : [...existing, ...saved]);
+                view.lessonsLoaded = true;
+                view._lessonsSignature = view.lessonsData.map(lesson => lesson.id).join('|');
+                onProgress('Lessons ready', `${saved.length} lesson${saved.length === 1 ? '' : 's'} generated.`, 100);
+                return { count: saved.length, lessons: saved };
+            }
+        };
+
+        // ============================================================
         // LEX V5 — ADAPTIVE STUDY + CONTEXT ENGINE
         // ============================================================
         const StudyEngine = {
@@ -4416,9 +4916,11 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.unsubscribeMaterials = null;
                 this.unsubscribeSyllabus = null;
                 this.unsubscribeAssignedCases = null;
+                this.unsubscribeLessons = null;
                 this.subjectId = null;
                 this.subjectName = '';
                 this.activeNoteId = null;
+                this.activeLessonId = null;
                 this.activePanel = 'overview';
                 this.notesData = [];
                 this.digestsData = [];
@@ -4426,6 +4928,12 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.materialsData = [];
                  this.syllabusData = [];
                 this.assignedCasesData = [];
+                this.lessonsData = [];
+                this.lessonsLoaded = false;
+                this._lessonsSignature = '';
+                this._lessonsViewLoaded = false;
+                this.lessonsGenerating = false;
+                this.lessonNoteTimers = new Map();
                 this.currentMaterialId = null;
             }
             render() {
@@ -4478,6 +4986,13 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.materialsData = [];
                 this.syllabusData = [];
                 this.assignedCasesData = [];
+                this.lessonsData = [];
+                this.lessonsLoaded = false;
+                this._lessonsSignature = '';
+                this._lessonsViewLoaded = false;
+                this.lessonsGenerating = false;
+                this.activeLessonId = null;
+                this.lessonNoteTimers = new Map();
                 this.currentMaterialId = null;
                 document.getElementById('content-area').innerHTML = this.render();
 
@@ -4559,8 +5074,27 @@ async ocrPdf(file, onProgress = () => {}) {
                         this.showOverview();
                     }
                 });
+                this.unsubscribeLessons = AppDB.subscribeQuery('lessons', 'subjectId', '==', subjectId, snapshot => {
+                    this.lessonsData = [];
+                    snapshot.forEach(record => this.lessonsData.push({ id: record.id, ...record.data() }));
+                    this.lessonsData = LessonUtils.sortLessons(this.lessonsData);
+                    this.lessonsLoaded = true;
+                    const signature = this.lessonsData.map(item => item.id).join('|');
+                    const changed = signature !== this._lessonsSignature;
+                    this._lessonsSignature = signature;
+                    this.renderSidebar();
+                    if (this.activePanel === 'lessons') {
+                        if (!this.lessonsGenerating && (!this._lessonsViewLoaded || changed)) {
+                            this.showLessons();
+                        }
+                    } else if (this.activePanel === 'overview') {
+                        this.showOverview();
+                    }
+                });
             }
             destroy() {
+                this.captureLessonDrafts();
+                this.flushLessonNoteSaves();
                 if (this.digestDeletedListener) {
                     window.removeEventListener(
                         'lex:digest-deleted',
@@ -4651,11 +5185,41 @@ async ocrPdf(file, onProgress = () => {}) {
                      note.generationKey === 'subject_master_reviewer_v3_chunked')
                 ) || null;
             }
+            lessonLabel(lesson) {
+                const heading = String(lesson?.heading || 'Lesson').trim();
+                const provision = String(lesson?.provision || '').trim();
+                if (!provision) return heading;
+                const norm = value => value.toLowerCase().replace(/\s+/g, ' ').trim();
+                if (norm(heading).includes(norm(provision)) || norm(provision).includes(norm(heading))) return heading;
+                return `${provision} — ${heading}`;
+            }
             renderSidebar() {
                 const list = document.getElementById('notebook-pages-list'); if (!list) return;
                 const dashboardActive = this.activePanel === 'overview';
                 list.innerHTML = `<button onclick="window.appHandlers.showSubjectOverview()" class="w-full text-left px-5 py-4 border-b border-slate-200 ${dashboardActive ? 'bg-slate-900 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-900'} text-sm font-bold flex items-center gap-3"><i class="fas fa-chart-pie text-amber-400"></i>Overview</button>`;
                 DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard' && section.id !== 'syllabus').forEach(section => {
+                    if (section.id === 'lessons') {
+                        const lessonsActive = this.activePanel === 'lessons';
+                        const heading = document.createElement('div');
+                        heading.className = `notebook-section-heading px-4 py-2.5 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider flex justify-between items-center ${lessonsActive ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-500'}`;
+                        heading.innerHTML = `<button onclick="window.appHandlers.showSubjectLessons()" class="flex items-center gap-2 hover:text-rose-700"><i class="fas ${section.icon}"></i>${Security.escapeHTML(section.label)}<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700">${this.lessonsData.length}</span></button><button onclick="window.appHandlers.generateLessons('${this.subjectId}')" class="text-rose-500 hover:text-rose-700" title="Generate Lessons with AI"><i class="fas fa-wand-magic-sparkles"></i></button>`;
+                        list.appendChild(heading);
+                        if (!this.lessonsLoaded) {
+                            const loading = document.createElement('div'); loading.className = 'px-5 py-3 text-xs text-slate-300 italic border-b border-slate-100'; loading.textContent = 'Loading lessons…'; list.appendChild(loading);
+                        } else if (!this.lessonsData.length) {
+                            const empty = document.createElement('div'); empty.className = 'px-5 py-3 text-xs text-slate-300 italic border-b border-slate-100'; empty.textContent = 'No lessons yet'; list.appendChild(empty);
+                        }
+                        this.lessonsData.forEach(lesson => {
+                            const isActive = this.activeLessonId === lesson.id && this.activePanel === 'lessons';
+                            const button = document.createElement('button');
+                            button.className = `w-full text-left px-5 py-3 border-b border-slate-100 text-sm font-medium transition group flex justify-between items-center gap-2 ${isActive ? 'bg-rose-50 text-rose-700 border-l-4 border-l-rose-500' : 'text-slate-600 hover:bg-slate-50 border-l-4 border-l-transparent'}`;
+                            const label = this.lessonLabel(lesson);
+                            button.innerHTML = `<span class="flex-1 min-w-0"><span class="block truncate">${Security.escapeHTML(label)}</span>${lesson.notes ? '<span class="block text-[10px] text-slate-400 mt-0.5"><i class="fas fa-pen mr-1"></i>Notes added</span>' : ''}</span><i class="fas fa-trash text-slate-300 hover:text-red-500 transition px-1 py-1 opacity-0 group-hover:opacity-100" onclick="event.stopPropagation(); window.appHandlers.deleteLesson('${lesson.id}')"></i>`;
+                            button.onclick = () => window.appHandlers.openLesson(lesson.id);
+                            list.appendChild(button);
+                        });
+                        return;
+                    }
                     const sectionNotes = this.notesData.filter(note => (note.sectionId || 'class_notes') === section.id).sort((a, b) => {
                         const orderDiff = (a.order || 0) - (b.order || 0); if (orderDiff) return orderDiff;
                         return (a.title || '').localeCompare(b.title || '', undefined, { numeric: true, sensitivity: 'base' });
@@ -4685,6 +5249,8 @@ async ocrPdf(file, onProgress = () => {}) {
                 this.renderSidebar();
                 const area = document.getElementById('notebook-editor-area'); if (!area) return;
                 const total = this.notesData.length;
+                const lessonCount = this.lessonsData.length;
+                const readyMaterialCount = this.materialsData.filter(m => (m.extractionStatus || m.status) === 'ready').length;
                 const digestCount = this.linkedDigests().length;
                 const doctrineCount = this.linkedDoctrines().length;
                 const materialCount = this.materialsData.length;
@@ -4705,8 +5271,19 @@ async ocrPdf(file, onProgress = () => {}) {
                 area.innerHTML = `<div class="p-6 md:p-8 overflow-y-auto"><div class="max-w-5xl mx-auto">
                     <div class="bg-gradient-to-r from-blue-800 to-slate-900 rounded-2xl p-6 md:p-8 text-white shadow-lg">
                         <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                            <div><p class="text-xs uppercase tracking-widest text-blue-200 font-bold">Subject Notebook</p><h3 class="text-3xl font-bold serif-text mt-2">${Security.escapeHTML(this.subjectName)}</h3><p class="text-blue-100 mt-2">${total} page${total === 1 ? '' : 's'} • ${Security.escapeHTML(AppState.activeLabel())}</p></div>
+                            <div><p class="text-xs uppercase tracking-widest text-blue-200 font-bold">Subject Notebook</p><h3 class="text-3xl font-bold serif-text mt-2">${Security.escapeHTML(this.subjectName)}</h3><p class="text-blue-100 mt-2">${total} page${total === 1 ? '' : 's'} • ${lessonCount} lesson${lessonCount === 1 ? '' : 's'} • ${Security.escapeHTML(AppState.activeLabel())}</p></div>
                             <button onclick="window.appHandlers.addNote('${this.subjectId}')" class="bg-white text-blue-800 hover:bg-blue-50 px-4 py-2 rounded-lg text-sm font-bold shadow-sm flex-shrink-0"><i class="fas fa-plus mr-2"></i>New Page</button>
+                        </div>
+                    </div>
+                    <div class="mt-6 bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 rounded-2xl p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div>
+                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold flex items-center gap-2"><i class="fas fa-book-open-reader"></i>Lessons · Advance Reading</p>
+                            <h4 class="text-xl font-bold serif-text mt-1">${lessonCount ? `${lessonCount} lesson${lessonCount === 1 ? '' : 's'} ready for class discussion` : 'Prepare your lessons before class'}</h4>
+                            <p class="text-sm text-rose-50 mt-2 max-w-xl">${lessonCount ? 'Open a lesson to review the general rule, elements, exceptions, illustrations, and related provisions — then add notes while your professor discusses each section.' : (readyMaterialCount || this.syllabusData.length ? `Uses your ${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'} and ${this.syllabusData.length} syllabus topic${this.syllabusData.length === 1 ? '' : 's'} to build one lesson per section or article.` : 'Upload and process your professor’s materials or add syllabus topics, then let AI prepare structured lessons per section or article.')}</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2 flex-shrink-0">
+                            ${lessonCount ? `<button onclick="window.appHandlers.showSubjectLessons()" class="bg-white text-rose-700 hover:bg-rose-50 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-book-open mr-2"></i>Open Lessons</button>` : ''}
+                            <button onclick="window.appHandlers.generateLessons('${this.subjectId}')" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>${lessonCount ? 'Generate More' : 'Generate Lessons'}</button>
                         </div>
                     </div>
                     <div class="bg-white border border-slate-200 rounded-2xl p-5 md:p-6 mt-6 shadow-sm">
@@ -4727,6 +5304,195 @@ async ocrPdf(file, onProgress = () => {}) {
                     </div>
                     <p class="text-xs text-slate-400 mt-4"><i class="fas fa-circle-info mr-1"></i>Notebook pages are your personal notes. Case Digests and Doctrines stay linked to the master libraries so there are no duplicate records.</p>
                 </div></div>`;
+            }
+            showLessons() {
+                this.captureLessonDrafts();
+                this.activeNoteId = null;
+                this.activePanel = 'lessons';
+                this._lessonsViewLoaded = true;
+                this.renderSidebar();
+                const area = document.getElementById('notebook-editor-area'); if (!area) return;
+                const esc = value => Security.escapeHTML(String(value ?? ''));
+                const readyMaterialCount = this.materialsData.filter(m => (m.extractionStatus || m.status) === 'ready').length;
+                const syllabusCount = this.syllabusData.length;
+                const lessons = this.lessonsData || [];
+                if (!lessons.some(item => item.id === this.activeLessonId)) {
+                    this.activeLessonId = lessons.length ? lessons[0].id : null;
+                }
+                const lessonChip = lesson => {
+                    const active = lesson.id === this.activeLessonId;
+                    const label = this.lessonLabel(lesson);
+                    return `<button onclick="window.appHandlers.openLesson('${lesson.id}')" class="px-3 py-1.5 rounded-full border text-xs font-bold transition ${active ? 'bg-rose-600 border-rose-600 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-600 hover:border-rose-300 hover:text-rose-700'}">${esc(label)}</button>`;
+                };
+                const emptyState = `<div class="bg-white border border-dashed border-rose-300 rounded-2xl p-10 text-center">
+                    <div class="w-16 h-16 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mx-auto text-2xl"><i class="fas fa-book-open-reader"></i></div>
+                    <h4 class="text-xl font-bold text-slate-800 mt-4">No lessons yet</h4>
+                    <p class="text-sm text-slate-500 mt-2 max-w-md mx-auto">Lessons are your AI-prepared advance reading. The app reads your ready study materials and syllabus topics, then writes one structured lesson per section or article with a General Rule, Elements, Exceptions, Illustrations, Related Provisions, and an Add Notes box for class discussion.</p>
+                    <div class="flex flex-wrap justify-center gap-2 mt-4 text-xs font-bold">
+                        <span class="px-3 py-1.5 rounded-full ${readyMaterialCount ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-folder-open mr-1"></i>${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'}</span>
+                        <span class="px-3 py-1.5 rounded-full ${syllabusCount ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-list-check mr-1"></i>${syllabusCount} syllabus topic${syllabusCount === 1 ? '' : 's'}</span>
+                    </div>
+                    <div class="flex flex-wrap justify-center gap-2 mt-6">
+                        <button onclick="window.appHandlers.generateLessons('${this.subjectId}')" class="bg-rose-600 hover:bg-rose-700 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>Generate Lessons</button>
+                        <button onclick="window.appHandlers.showSubjectMaterials()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg text-sm font-bold"><i class="fas fa-folder-open mr-2"></i>Open Materials</button>
+                        <button onclick="window.appHandlers.showSubjectSyllabus()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg text-sm font-bold"><i class="fas fa-list-check mr-2"></i>Open Syllabus Tracker</button>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-4">Tip: You can also give a focus topic (for example, “Corporation Code Sec. 8–15”) when generating.</p>
+                </div>`;
+                area.innerHTML = `<div class="p-4 md:p-8 overflow-y-auto h-full">
+                    <div class="max-w-4xl mx-auto pb-16">
+                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                            <button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-rose-700"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button>
+                            <div class="flex flex-wrap gap-2">
+                                <button onclick="window.appHandlers.generateLessons('${this.subjectId}')" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>${lessons.length ? 'Generate More Lessons' : 'Generate Lessons'}</button>
+                                <button onclick="window.appHandlers.showSubjectMaterials()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-3 py-2 rounded-lg text-xs font-bold"><i class="fas fa-folder-open mr-1.5"></i>Materials</button>
+                                <button onclick="window.appHandlers.showSubjectSyllabus()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-3 py-2 rounded-lg text-xs font-bold"><i class="fas fa-list-check mr-1.5"></i>Syllabus</button>
+                            </div>
+                        </div>
+                        <div class="bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 rounded-2xl p-6 text-white shadow-md">
+                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold">Advance Reading · Per Section / Article</p>
+                            <h3 class="text-2xl md:text-3xl font-bold serif-text mt-1">Lessons</h3>
+                            <p class="text-sm text-rose-50 mt-2 max-w-2xl">Read the prepared lesson before class, then type your notes under each lesson while your professor discusses it. Notes save automatically.</p>
+                            <div class="flex flex-wrap gap-2 mt-4 text-xs font-bold">
+                                <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-folder-open mr-1"></i>${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'}</span>
+                                <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-list-check mr-1"></i>${syllabusCount} syllabus topic${syllabusCount === 1 ? '' : 's'}</span>
+                                <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-book-open-reader mr-1"></i>${lessons.length} lesson${lessons.length === 1 ? '' : 's'}</span>
+                            </div>
+                        </div>
+                        ${!this.lessonsLoaded ? `<div class="py-16 text-center text-slate-400"><div class="loader-inline mx-auto mb-3"></div><p class="text-sm font-medium">Loading lessons…</p></div>` : (!lessons.length ? `<div class="mt-6">${emptyState}</div>` : `
+                        <div class="flex flex-wrap gap-2 mt-5">${lessons.map(lessonChip).join('')}</div>
+                        <div class="mt-5 space-y-6">${lessons.map((lesson, index) => this.renderLessonCard(lesson, index, lessons.length, esc)).join('')}</div>`)}
+                    </div>
+                </div>`;
+            }
+            renderLessonCard(lesson, index, total, esc) {
+                const id = lesson.id;
+                const isActive = id === this.activeLessonId;
+                const list = value => Array.isArray(value) ? value : [];
+                const elements = list(lesson.elements).filter(item => item && (item.title || item.explanation));
+                const exceptions = list(lesson.exceptions).filter(item => item && (item.title || item.text || item.basis));
+                const exceptionsToExceptions = list(lesson.exceptionsToExceptions).filter(item => item && (item.title || item.text || item.basis));
+                const illustrations = list(lesson.illustrations).filter(item => item && (item.situation || item.answer || item.application || item.title));
+                const related = list(lesson.relatedProvisions).filter(item => item && (item.label || item.description || item.application));
+                const drills = list(lesson.drills).filter(item => item && list(item.items).length >= 2);
+                const keyPoints = list(lesson.keyPoints).filter(Boolean);
+                const provisionBadge = lesson.provision ? `<span class="inline-flex items-center px-3 py-1 rounded-full bg-rose-100 text-rose-700 text-xs font-bold tracking-wide">${esc(lesson.provision)}</span>` : '';
+                const sectionTitle = (icon, text, tone) => `<h5 class="text-[11px] font-bold uppercase tracking-wider ${tone} flex items-center gap-2 mb-2"><i class="fas ${icon}"></i>${text}</h5>`;
+                const elementHtml = elements.length ? `<div class="mt-4">
+                    ${sectionTitle('fa-list-ol', 'Elements', 'text-slate-500')}
+                    <ol class="space-y-1.5">${elements.map((item, i) => `<li class="flex gap-2 text-sm text-slate-700 leading-relaxed"><span class="flex-shrink-0 w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold flex items-center justify-center mt-0.5">${i + 1}</span><span><strong class="text-slate-800">${esc(item.title)}${item.explanation ? ' —' : ''}</strong>${item.explanation ? ` <span class="whitespace-pre-line">${esc(item.explanation)}</span>` : ''}</span></li>`).join('')}</ol>
+                </div>` : '';
+                const exceptionHtml = exceptions.length ? `<div class="mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4">
+                    ${sectionTitle('fa-triangle-exclamation', 'Exceptions', 'text-amber-700')}
+                    <div class="space-y-2">${exceptions.map(item => `<div class="text-sm text-amber-900 leading-relaxed"><strong>${esc(item.title || 'Exception')}${item.basis ? ` <span class="font-normal text-amber-700">(${esc(item.basis)})</span>` : ''}</strong>${item.text ? `<div class="whitespace-pre-line mt-0.5">${esc(item.text)}</div>` : ''}</div>`).join('')}</div>
+                </div>` : '';
+                const eteHtml = exceptionsToExceptions.length ? `<div class="mt-3 bg-violet-50 border border-violet-200 rounded-xl p-4">
+                    ${sectionTitle('fa-rotate-left', 'Exceptions to the Exceptions', 'text-violet-700')}
+                    <div class="space-y-2">${exceptionsToExceptions.map(item => `<div class="text-sm text-violet-900 leading-relaxed"><strong>${esc(item.title || 'Exception to the Exception')}${item.basis ? ` <span class="font-normal text-violet-600">(${esc(item.basis)})</span>` : ''}</strong>${item.text ? `<div class="whitespace-pre-line mt-0.5">${esc(item.text)}</div>` : ''}</div>`).join('')}</div>
+                </div>` : '';
+                const illustrationHtml = illustrations.length ? `<div class="mt-5">
+                    ${sectionTitle('fa-lightbulb', 'Illustrations · How the Doctrine Is Applied', 'text-blue-600')}
+                    <div class="space-y-3">${illustrations.map(item => `<div class="bg-blue-50/60 border-l-4 border-blue-500 rounded-r-xl p-4 text-sm">
+                        ${item.title ? `<p class="font-bold text-blue-900 mb-1">${esc(item.title)}</p>` : ''}
+                        ${item.situation ? `<p class="text-slate-700 leading-relaxed"><span class="font-bold text-blue-700">Situation:</span> <span class="whitespace-pre-line">${esc(item.situation)}</span></p>` : ''}
+                        ${item.answer ? `<p class="text-slate-700 leading-relaxed mt-2"><span class="font-bold text-blue-700">Answer:</span> <span class="whitespace-pre-line">${esc(item.answer)}</span></p>` : ''}
+                        ${item.application ? `<p class="text-slate-600 leading-relaxed mt-2 italic"><span class="font-bold not-italic text-blue-700">How the rule applies:</span> <span class="whitespace-pre-line">${esc(item.application)}</span></p>` : ''}
+                    </div>`).join('')}</div>
+                </div>` : '';
+                const drillHtml = drills.length ? `<div class="mt-5 space-y-3">${drills.map(drill => {
+                    const items = list(drill.items);
+                    return `<div class="border-2 border-dashed border-amber-400 bg-amber-50/50 rounded-xl p-4">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700"><i class="fas fa-brain mr-2"></i>Enumeration Drill${drill.provision ? ` · ${esc(drill.provision)}` : ''} · Recite First, Then Reveal</p>
+                        ${drill.title ? `<p class="font-bold text-slate-800 text-sm mt-1">${esc(drill.title)}</p>` : ''}
+                        <details class="group mt-3">
+                            <summary class="cursor-pointer select-none inline-flex items-center gap-2 text-sm font-bold text-amber-800 hover:text-amber-900"><i class="fas fa-chevron-right text-xs transition group-open:rotate-90"></i>Reveal the ${items.length} item${items.length === 1 ? '' : 's'}</summary>
+                            <ol class="mt-3 space-y-1.5 list-decimal list-inside text-sm text-amber-950">${items.map(item => `<li class="leading-relaxed"><span class="whitespace-pre-line">${esc(typeof item === 'string' ? item : (item.text || item.title || JSON.stringify(item)))}</span></li>`).join('')}</ol>
+                        </details>
+                        ${drill.memoryAid ? `<p class="mt-3 text-sm text-amber-900 bg-white/70 border border-amber-200 rounded-lg px-3 py-2"><span class="font-bold">Memory aid:</span> <span class="whitespace-pre-line">${esc(drill.memoryAid)}</span></p>` : ''}
+                    </div>`;
+                }).join('')}</div>` : '';
+                const codalHtml = lesson.codalText ? `<details class="group mt-4 bg-slate-50 border border-slate-200 rounded-xl p-4">
+                    <summary class="cursor-pointer select-none inline-flex items-center gap-2 text-sm font-bold text-slate-700 hover:text-slate-900"><i class="fas fa-chevron-right text-xs transition group-open:rotate-90"></i>Read the codal text</summary>
+                    <div class="mt-3 text-sm text-slate-700 leading-relaxed whitespace-pre-line font-serif">${esc(lesson.codalText)}</div>
+                </details>` : '';
+                const keyPointsHtml = keyPoints.length ? `<div class="mt-4">
+                    ${sectionTitle('fa-key', 'Key Points', 'text-slate-500')}
+                    <ul class="space-y-1.5">${keyPoints.map(point => `<li class="flex gap-2 text-sm text-slate-700 leading-relaxed"><i class="fas fa-circle text-[5px] text-rose-500 mt-2 flex-shrink-0"></i><span class="whitespace-pre-line">${esc(point)}</span></li>`).join('')}</ul>
+                </div>` : '';
+                const memoryAidHtml = lesson.memoryAid ? `<div class="mt-4 bg-rose-50 border border-rose-200 rounded-xl p-3 text-sm text-rose-900"><i class="fas fa-brain mr-2 text-rose-500"></i><span class="font-bold">Memory aid:</span> <span class="whitespace-pre-line">${esc(lesson.memoryAid)}</span></div>` : '';
+                const relatedHtml = related.length ? `<div class="mt-5">
+                    ${sectionTitle('fa-link', 'Related Rules, Laws & Issuances', 'text-slate-500')}
+                    <div class="space-y-2">${related.map(item => `<div class="border border-slate-200 rounded-xl p-3 bg-white">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">${esc(item.label || 'Related Provision')}</span>
+                        ${item.description ? `<span class="text-sm text-slate-700 ml-2">${esc(item.description)}</span>` : ''}
+                        ${item.application ? `<p class="text-xs text-slate-500 mt-2 leading-relaxed"><span class="font-bold text-slate-600">How it applies:</span> <span class="whitespace-pre-line">${esc(item.application)}</span></p>` : ''}
+                    </div>`).join('')}</div>
+                </div>` : '';
+                const sourceHtml = lesson.sourceNote || (Array.isArray(lesson.sourceMaterials) && lesson.sourceMaterials.length) ? `<div class="mt-4 text-[11px] text-slate-400 leading-relaxed"><i class="fas fa-book mr-1"></i>${lesson.sourceNote ? esc(lesson.sourceNote) : `Based on: ${list(lesson.sourceMaterials).map(item => esc(item.title || '')).filter(Boolean).join(', ')}`}</div>` : '';
+                const noteStatus = lesson._noteStatus || (lesson.notes ? 'Saved' : 'Notes save automatically');
+                const headingLabel = lesson.heading || 'Lesson';
+                const focusLabel = lesson.generationFocus ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-bold"><i class="fas fa-crosshairs mr-1"></i>${esc(lesson.generationFocus)}</span>` : '';
+                return `<article id="lesson-card-${id}" class="lesson-card bg-white border ${isActive ? 'border-rose-300 ring-2 ring-rose-100' : 'border-slate-200'} rounded-2xl shadow-sm overflow-hidden">
+                    <div class="bg-gradient-to-r from-rose-50 via-white to-amber-50 px-5 py-4 border-b border-rose-100">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2">${provisionBadge}<span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Lesson ${index + 1} of ${total}</span>${focusLabel}</div>
+                            <button onclick="window.appHandlers.deleteLesson('${id}')" class="text-slate-300 hover:text-red-500 transition p-1" title="Delete Lesson"><i class="fas fa-trash"></i></button>
+                        </div>
+                        <h4 class="text-lg md:text-xl font-bold serif-text text-rose-800 mt-2">${esc(headingLabel)}</h4>
+                    </div>
+                    <div class="p-5">
+                        ${lesson.generalRule ? `<div class="bg-rose-50/60 border-l-4 border-rose-500 rounded-r-xl px-4 py-3">
+                            ${sectionTitle('fa-gavel', 'General Rule', 'text-rose-600')}
+                            <p class="text-sm md:text-[15px] font-semibold text-slate-800 leading-relaxed whitespace-pre-line">${esc(lesson.generalRule)}</p>
+                        </div>` : ''}
+                        ${elementHtml}${exceptionHtml}${eteHtml}${illustrationHtml}${drillHtml}${codalHtml}${keyPointsHtml}${memoryAidHtml}${relatedHtml}${sourceHtml}
+                        <div class="mt-6 pt-4 border-t border-slate-200 lesson-notes-block" data-lesson-notes="${id}">
+                            <div class="flex items-center justify-between gap-2 mb-2">
+                                <label for="lesson-notes-${id}" class="text-sm font-bold text-slate-800 flex items-center gap-2"><i class="fas fa-pen-to-square text-rose-500"></i>Add Notes</label>
+                                <span id="lesson-note-status-${id}" class="text-[11px] font-medium text-slate-400">${esc(noteStatus)}</span>
+                            </div>
+                            <textarea id="lesson-notes-${id}" data-lesson-note-input="${id}" rows="4" oninput="window.appHandlers.scheduleLessonNoteSave('${id}', this.value)" onblur="window.appHandlers.flushLessonNote('${id}')" placeholder="Write your notes here while your professor discusses this section or article…" class="w-full text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3 focus:bg-white focus:border-rose-400 focus:ring-2 focus:ring-rose-100 outline-none resize-y leading-relaxed" style="margin:0;">${esc(lesson.notes || '')}</textarea>
+                        </div>
+                    </div>
+                </article>`;
+            }
+            captureLessonDrafts() {
+                const inputs = document.querySelectorAll('[data-lesson-note-input]');
+                inputs.forEach(input => {
+                    const id = input.getAttribute('data-lesson-note-input');
+                    const lesson = (this.lessonsData || []).find(item => item.id === id);
+                    if (lesson && typeof input.value === 'string' && input.value !== (lesson.notes || '')) {
+                        lesson.notes = input.value;
+                    }
+                });
+            }
+            flushLessonNoteSaves() {
+                if (!this.lessonNoteTimers || !this.lessonNoteTimers.size) return;
+                const ids = [...this.lessonNoteTimers.keys()];
+                ids.forEach(id => {
+                    clearTimeout(this.lessonNoteTimers.get(id));
+                    this.lessonNoteTimers.delete(id);
+                });
+                ids.forEach(id => {
+                    const lesson = (this.lessonsData || []).find(item => item.id === id);
+                    if (lesson) this.saveLessonNoteNow(id, lesson.notes || '');
+                });
+            }
+            async saveLessonNoteNow(lessonId, notes) {
+                const status = document.getElementById(`lesson-note-status-${lessonId}`);
+                try {
+                    await AppDB.update('lessons', lessonId, {
+                        notes: notes || '',
+                        notesUpdated: serverTimestamp(),
+                        updated: serverTimestamp()
+                    });
+                    const lesson = (this.lessonsData || []).find(item => item.id === lessonId);
+                    if (lesson) lesson._noteStatus = 'Saved';
+                    if (status) { status.textContent = 'Saved'; status.className = 'text-[11px] font-medium text-emerald-600'; }
+                } catch (error) {
+                    console.error('Lesson note save failed:', error);
+                    if (status) { status.textContent = 'Could not save — will retry on blur'; status.className = 'text-[11px] font-medium text-red-500'; }
+                }
             }
             showSyllabusTracker() {
     this.activeNoteId = null;
@@ -7054,6 +7820,7 @@ const cleanAiJsonResponse = (text) => {
                         subjectName: views.subject_notebook.subjectName || tab.context?.subjectName || tab.title,
                         activePanel: views.subject_notebook.activePanel || 'overview',
                         activeNoteId: views.subject_notebook.activeNoteId || null,
+                        activeLessonId: views.subject_notebook.activeLessonId || null,
                         currentMaterialId: views.subject_notebook.currentMaterialId || null
                     };
                 }
@@ -7276,9 +8043,13 @@ const cleanAiJsonResponse = (text) => {
 
                         const desiredPanel = context.activePanel || 'overview';
                         const desiredNoteId = context.activeNoteId || null;
+                        const desiredLessonId = context.activeLessonId || null;
                         const desiredMaterialId = context.currentMaterialId || null;
 
                         setTimeout(() => {
+                            if (desiredLessonId && desiredPanel === 'lessons') {
+                                views.subject_notebook.activeLessonId = desiredLessonId;
+                            }
                             if (desiredMaterialId && desiredPanel === 'materials') {
                                 views.subject_notebook.showMaterialWorkspace(desiredMaterialId);
                             } else if (desiredNoteId && desiredPanel === 'overview') {
@@ -7295,6 +8066,8 @@ const cleanAiJsonResponse = (text) => {
                                 views.subject_notebook.showDoctrines();
                             } else if (desiredPanel === 'syllabus' && typeof views.subject_notebook.showSyllabusTracker === 'function') {
                                 views.subject_notebook.showSyllabusTracker();
+                            } else if (desiredPanel === 'lessons' && typeof views.subject_notebook.showLessons === 'function') {
+                                views.subject_notebook.showLessons();
                             } else {
                                 views.subject_notebook.showOverview();
                             }
@@ -11166,7 +11939,7 @@ initPomoPosition: () => {
 
                 const userRoot = ['artifacts', appNamespace, 'users', currentUser.uid];
                 const queryCollection = (name, constraints) => getDocs(query(collection(db, ...userRoot, name), ...constraints));
-                const [subjectsSnap, notesSnap, materialsSnap, chunksSnap, digestsByFieldSnap, digestsByArraySnap, doctrinesByFieldSnap, doctrinesByArraySnap] = await Promise.all([
+                const [subjectsSnap, notesSnap, materialsSnap, chunksSnap, digestsByFieldSnap, digestsByArraySnap, doctrinesByFieldSnap, doctrinesByArraySnap, lessonsSnap] = await Promise.all([
                     queryCollection('subjects', [where('semesterId', '==', id)]),
                     queryCollection('notes', [where('semesterId', '==', id)]),
                     queryCollection('materials', [where('semesterId', '==', id)]),
@@ -11174,7 +11947,8 @@ initPomoPosition: () => {
                     queryCollection('digests', [where('semesterId', '==', id)]),
                     queryCollection('digests', [where('semesterIds', 'array-contains', id)]),
                     queryCollection('doctrines', [where('semesterId', '==', id)]),
-                    queryCollection('doctrines', [where('semesterIds', 'array-contains', id)])
+                    queryCollection('doctrines', [where('semesterIds', 'array-contains', id)]),
+                    queryCollection('lessons', [where('semesterId', '==', id)])
                 ]);
 
                 const mergeUniqueDocs = (...snapshots) => {
@@ -11190,11 +11964,13 @@ initPomoPosition: () => {
                 const materialCount = materialsSnap.size;
                 const digestCount = digestDocs.length;
                 const doctrineCount = doctrineDocs.length;
+                const lessonCount = lessonsSnap.size;
                 const semesterName = `${semester.schoolYear || ''} • ${semester.term || 'Semester'}`.trim();
                 const linkedSummary = [
                     subjectCount ? `${subjectCount} linked subject${subjectCount === 1 ? '' : 's'}` : '',
                     noteCount ? `${noteCount} linked note${noteCount === 1 ? '' : 's'}` : '',
                     materialCount ? `${materialCount} linked material${materialCount === 1 ? '' : 's'}` : '',
+                    lessonCount ? `${lessonCount} linked lesson${lessonCount === 1 ? '' : 's'}` : '',
                     digestCount ? `${digestCount} linked digest${digestCount === 1 ? '' : 's'}` : '',
                     doctrineCount ? `${doctrineCount} linked doctrine${doctrineCount === 1 ? '' : 's'}` : ''
                 ].filter(Boolean).join(', ');
@@ -11234,6 +12010,7 @@ initPomoPosition: () => {
                         addSimple(notesSnap.docs);
                         addSimple(materialsSnap.docs);
                         addSimple(chunksSnap.docs);
+                        addSimple(lessonsSnap.docs);
                         addMulti(digestDocs);
                         addMulti(doctrineDocs);
 
@@ -11281,7 +12058,7 @@ initPomoPosition: () => {
                 const subject = (views.subjects.subjects || []).find(item => item.id === id);
                 if (!subject) return;
                 const userRoot = ['artifacts', appNamespace, 'users', currentUser.uid];
-                const ownedCollections = ['notes', 'materials', 'material_chats', 'syllabus_items', 'assigned_cases', 'study_attempts'];
+                const ownedCollections = ['notes', 'materials', 'material_chats', 'syllabus_items', 'assigned_cases', 'study_attempts', 'lessons'];
                 const [ownedSnapshots, digestsSnapshot, doctrinesSnapshot] = await Promise.all([
                     Promise.all(ownedCollections.map(name => getDocs(query(collection(db, ...userRoot, name), where('subjectId', '==', id))))),
                     getDocs(query(collection(db, ...userRoot, 'digests'), where('subjectIds', 'array-contains', id))),
@@ -11293,6 +12070,7 @@ initPomoPosition: () => {
                 const counts = [
                     ['notebook page', owned.notes.length],
                     ['study material', owned.materials.length],
+                    ['lesson', owned.lessons.length],
                     ['syllabus item', owned.syllabus_items.length],
                     ['assigned case', owned.assigned_cases.length],
                     ['mastery record', owned.study_attempts.length],
@@ -11345,6 +12123,148 @@ initPomoPosition: () => {
             },
             showSubjectOverview: () => views.subject_notebook.showOverview(),
             showSubjectMaterials: () => views.subject_notebook.showMaterials(),
+            showSubjectSyllabus: () => views.subject_notebook.showSyllabusTracker(),
+            showSubjectLessons: () => views.subject_notebook.showLessons(),
+            openLesson: (lessonId) => {
+                const view = views.subject_notebook;
+                view.activeLessonId = lessonId;
+                view.showLessons();
+                window.appHandlers.closeNotebookPages?.();
+                requestAnimationFrame(() => {
+                    const card = document.getElementById(`lesson-card-${lessonId}`);
+                    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+            },
+            generateLessons: (subjectId) => {
+                const view = views.subject_notebook;
+                if (!subjectId) return;
+                if (view.lessonsGenerating) { alert('Lessons are still being generated. Please wait for the current run to finish.'); return; }
+                if (!localStorage.getItem('gemini_api_key')) { alert('Please set your Gemini API key in Settings first.'); return; }
+                const readyMaterials = (view.materialsData || []).filter(m => (m.extractionStatus || m.status) === 'ready');
+                const syllabusCount = (view.syllabusData || []).length;
+                const existingCount = (view.lessonsData || []).length;
+                Modal.show({
+                    title: '<i class="fas fa-wand-magic-sparkles text-rose-600"></i> Generate Lessons',
+                    hideSubmit: false,
+                    content: `
+                        <div class="bg-rose-50 border border-rose-200 rounded-xl p-4 text-sm text-rose-900">
+                            <p class="font-bold">AI-prepared advance reading per section or article</p>
+                            <p class="mt-1 text-rose-800">Each lesson includes the General Rule, Elements, Exceptions, Exceptions to the Exceptions (if any), Illustrations, Related Provisions and their application, a codal text section, an enumeration drill, and an Add Notes box.</p>
+                        </div>
+                        <div class="mt-4 flex flex-wrap gap-2 text-xs font-bold">
+                            <span class="px-3 py-1.5 rounded-full ${readyMaterials.length ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-folder-open mr-1"></i>${readyMaterials.length} ready material${readyMaterials.length === 1 ? '' : 's'}</span>
+                            <span class="px-3 py-1.5 rounded-full ${syllabusCount ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-list-check mr-1"></i>${syllabusCount} syllabus topic${syllabusCount === 1 ? '' : 's'}</span>
+                        </div>
+                        ${!readyMaterials.length && !syllabusCount ? `<p class="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3"><i class="fas fa-circle-info mr-1"></i>No ready materials or syllabus topics found. You can still generate lessons by entering a focus topic or codal coverage below.</p>` : ''}
+                        <div class="mt-4">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Focus / Coverage <span class="text-xs text-slate-400">(optional)</span></label>
+                            <input type="text" id="lesson-gen-focus" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-rose-400" placeholder="e.g., Revised Corporation Code Sec. 8–15">
+                            <p class="text-xs text-slate-400 mt-1">Leave blank to let the app pick sections/articles from your materials and syllabus.</p>
+                        </div>
+                        <div class="mt-3 grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">Number of lessons</label>
+                                <select id="lesson-gen-count" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-rose-400">
+                                    <option value="3">3 lessons</option>
+                                    <option value="5" selected>5 lessons</option>
+                                    <option value="8">8 lessons</option>
+                                    <option value="12">12 lessons</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">When lessons already exist</label>
+                                <select id="lesson-gen-mode" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-rose-400">
+                                    <option value="append" ${existingCount ? '' : 'disabled'}>Add new lessons</option>
+                                    <option value="replace" ${existingCount ? '' : 'disabled'}>Replace existing lessons</option>
+                                </select>
+                            </div>
+                        </div>
+                        ${!existingCount ? '<p class="text-xs text-slate-400 mt-1">You currently have no lessons for this subject.</p>' : `<p class="text-xs text-slate-400 mt-1">You currently have ${existingCount} lesson${existingCount === 1 ? '' : 's'}. “Add new lessons” keeps them; “Replace” removes them only after the new lessons are saved.</p>`}
+                        <p class="text-xs text-slate-400 mt-2"><i class="fas fa-clock mr-1"></i>Lessons are generated one at a time so the AI does not cut off. This may take a minute.</p>`,
+                    submitText: 'Generate Lessons',
+                    submitClass: 'px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 text-sm font-bold',
+                    onSubmit: async () => {
+                        const focus = (document.getElementById('lesson-gen-focus')?.value || '').trim();
+                        const maxLessons = parseInt(document.getElementById('lesson-gen-count')?.value || '5', 10);
+                        const replace = (document.getElementById('lesson-gen-mode')?.value || 'append') === 'replace';
+                        view.lessonsGenerating = true;
+                        LessonProgress.show('Planning lessons…', 'Reading your materials and syllabus.', 5);
+                        try {
+                            const result = await LessonUtils.generateLessons({
+                                subjectId,
+                                subjectName: view.subjectName,
+                                focus,
+                                maxLessons,
+                                replace,
+                                onProgress: (label, detail, percent) => {
+                                    LessonProgress.update(label, detail, percent);
+                                }
+                            });
+                            view.activePanel = 'lessons';
+                            view.activeLessonId = result.lessons?.[0]?.id || null;
+                            view._lessonsViewLoaded = false;
+                            view.showLessons();
+                            return true;
+                        } finally {
+                            LessonProgress.hide();
+                            view.lessonsGenerating = false;
+                        }
+                    }
+                });
+            },
+            deleteLesson: (lessonId) => {
+                const view = views.subject_notebook;
+                const lesson = (view.lessonsData || []).find(item => item.id === lessonId);
+                if (!lesson) return;
+                const label = view.lessonLabel(lesson);
+                Modal.show({
+                    title: '<i class="fas fa-trash text-red-600"></i> Delete Lesson',
+                    content: `<div class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-900"><p class="font-bold">Delete “${Security.escapeHTML(label)}”?</p><p class="mt-2">The lesson and its saved Add Notes will be permanently deleted.</p></div>`,
+                    submitText: 'Delete Lesson',
+                    submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-bold',
+                    onSubmit: async () => {
+                        if (view.lessonNoteTimers?.has(lessonId)) {
+                            clearTimeout(view.lessonNoteTimers.get(lessonId));
+                            view.lessonNoteTimers.delete(lessonId);
+                        }
+                        await AppDB.delete('lessons', lessonId);
+                        view.lessonsData = (view.lessonsData || []).filter(item => item.id !== lessonId);
+                        if (view.activeLessonId === lessonId) {
+                            view.activeLessonId = view.lessonsData[0]?.id || null;
+                        }
+                        view._lessonsViewLoaded = false;
+                        if (view.activePanel === 'lessons') view.showLessons();
+                        else view.renderSidebar();
+                    }
+                });
+            },
+            scheduleLessonNoteSave: (lessonId, value) => {
+                const view = views.subject_notebook;
+                const lesson = (view.lessonsData || []).find(item => item.id === lessonId);
+                if (lesson) lesson.notes = value;
+                const status = document.getElementById(`lesson-note-status-${lessonId}`);
+                if (status) { status.textContent = 'Typing…'; status.className = 'text-[11px] font-medium text-slate-400'; }
+                if (view.lessonNoteTimers.has(lessonId)) clearTimeout(view.lessonNoteTimers.get(lessonId));
+                view.lessonNoteTimers.set(lessonId, setTimeout(() => {
+                    view.lessonNoteTimers.delete(lessonId);
+                    const input = document.querySelector(`[data-lesson-note-input="${lessonId}"]`);
+                    const latest = input ? input.value : (lesson ? lesson.notes : value);
+                    if (lesson) lesson.notes = latest;
+                    view.saveLessonNoteNow(lessonId, latest);
+                }, 700));
+            },
+            flushLessonNote: (lessonId) => {
+                const view = views.subject_notebook;
+                if (view.lessonNoteTimers.has(lessonId)) {
+                    clearTimeout(view.lessonNoteTimers.get(lessonId));
+                    view.lessonNoteTimers.delete(lessonId);
+                }
+                const input = document.querySelector(`[data-lesson-note-input="${lessonId}"]`);
+                const lesson = (view.lessonsData || []).find(item => item.id === lessonId);
+                const latest = input ? input.value : (lesson ? (lesson.notes || '') : '');
+                if (lesson) lesson.notes = latest;
+                view.saveLessonNoteNow(lessonId, latest);
+            },
             openSubjectMaterial: (id) => views.subject_notebook.showMaterialWorkspace(id),
             showSubjectDigests: () => views.subject_notebook.showDigests(),
             openSubjectDigestModal: async (id) => {
@@ -12853,7 +13773,8 @@ sendBarExamMessage: async () => {
                 Modal.show({ title: '<i class="fas fa-unlink text-slate-500"></i> Unlink Doctrine', content: '<p>This removes the doctrine only from the current subject. The master record remains in the consolidated Doctrine Matrix and other linked subjects.</p>', submitText: 'Unlink Only', submitClass: 'px-4 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-800 text-sm font-bold', onSubmit: async () => window.appHandlers.updateMasterRecordSubjectLink('doctrines', id, false) });
             },
             addNote: (subjectId, presetSection = 'class_notes') => {
-                const sectionOptions = DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard').map(section => `<option value="${section.id}" ${section.id === presetSection ? 'selected' : ''}>${Security.escapeHTML(section.label)}</option>`).join('');
+                const allowedPreset = presetSection === 'lessons' ? 'class_notes' : presetSection;
+                const sectionOptions = DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard' && section.id !== 'lessons').map(section => `<option value="${section.id}" ${section.id === allowedPreset ? 'selected' : ''}>${Security.escapeHTML(section.label)}</option>`).join('');
                 const templateOptions = [
                     ['blank', 'Blank Page'],
                     ['class_note', 'Class Note'],
