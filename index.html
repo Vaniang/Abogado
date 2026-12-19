@@ -3165,12 +3165,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     AppDB.all('reviews'),
                     AppDB.all('advocacy_sessions')
                 ]);
-                const now = Date.now();
-                let dueCards = 0;
-                reviews.forEach(review => {
-                    if (review.type !== 'recit' || !Array.isArray(review.content)) return;
-                    review.content.forEach(card => { const next = Number(card?.nextReview || 0); if (!next || next <= now) dueCards += 1; });
-                });
+                const dueCards = countDueSrsCards(reviews);
                 const advocacyAttempts = advocacy.filter(item => item.status === 'completed' && Number.isFinite(Number(item.overallScore))).map(item => ({
                     subjectName: item.subjectName || 'General', topic: item.topic || item.title || 'Advocacy', score: Number(item.overallScore), sourceType: 'advocacy'
                 }));
@@ -3907,7 +3902,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     if (!due && !weak) { box.innerHTML = `<div class="sm:col-span-2 p-4 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-800 text-sm"><i class="fas fa-circle-check mr-2"></i><b>You are caught up.</b> No due flashcards or low-score advocacy sessions are currently flagged.</div>`; return; }
                     box.innerHTML = `<button onclick="window.appHandlers.navigate('saved_reviews')" class="text-left p-4 rounded-xl border border-amber-200 bg-amber-50 hover:shadow-sm transition"><p class="text-[10px] uppercase tracking-widest font-black text-amber-700">Spaced Repetition</p><p class="text-2xl font-black text-slate-800 mt-1">${due}</p><p class="text-xs text-slate-500 mt-1">flashcard${due===1?'':'s'} due now</p></button><button onclick="window.appHandlers.navigate('advocacy_lab')" class="text-left p-4 rounded-xl border border-rose-200 bg-rose-50 hover:shadow-sm transition"><p class="text-[10px] uppercase tracking-widest font-black text-rose-700">Weakness Signal</p><p class="text-2xl font-black text-slate-800 mt-1">${weak}</p><p class="text-xs text-slate-500 mt-1">completed practice${weak===1?'':'s'} below 75%</p></button>`;
                 };
-                this.unsubscribeReviewQueue = AppDB.subscribe('reviews', snapshot => { let due=0; const now=Date.now(); snapshot.forEach(record=>{ const data=record.data(); if(data.type!=='recit'||!Array.isArray(data.content)) return; data.content.forEach(card=>{ const next=Number(card?.nextReview??0); if(!next||next<=now) due+=1; }); }); this.dueReviewCount=due; renderSmartReview(); });
+                this.unsubscribeReviewQueue = AppDB.subscribe('reviews', snapshot => { const reviews=[]; snapshot.forEach(record=>reviews.push(record.data()||{})); this.dueReviewCount=countDueSrsCards(reviews); renderSmartReview(); });
                 this.unsubscribeWeakness = AppDB.subscribe('advocacy_sessions', snapshot => { let weak=0; snapshot.forEach(record=>{ const data=record.data(); if(data.status==='completed'&&Number.isFinite(Number(data.overallScore))&&Number(data.overallScore)<75) weak+=1; }); this.weakPracticeCount=weak; renderSmartReview(); });
             }
             destroy() { if (this.clockInterval) { clearInterval(this.clockInterval); this.clockInterval = null; } }
@@ -5180,71 +5175,270 @@ async ocrPdf(file, onProgress = () => {}) {
         /* ==========================================
    SM-2 SPACED REPETITION ALGORITHM
    ========================================== */
+const SRS_AGAIN_DELAY_MS = 10 * 60 * 1000;
+
+const srsNumber = (value, fallback) => {
+    const num = Number(value);
+    return Number.isFinite(num) ? num : fallback;
+};
+
+const normalizeSrsCard = (card) => {
+    if (!card || typeof card !== 'object' || Array.isArray(card)) return null;
+    const front = String(card.front ?? '').trim();
+    const back = String(card.back ?? '').trim();
+    if (!front && !back) return null;
+    return {
+        front,
+        back,
+        interval: Math.max(0, srsNumber(card.interval, 0)),
+        repetitions: Math.max(0, Math.floor(srsNumber(card.repetitions, 0))),
+        easeFactor: Math.max(1.3, srsNumber(card.easeFactor, 2.5)),
+        nextReview: Math.max(0, srsNumber(card.nextReview, 0))
+    };
+};
+
+const countDueSrsCards = (reviews, now = Date.now()) => {
+    let due = 0;
+    (Array.isArray(reviews) ? reviews : []).forEach(review => {
+        if (!review || review.type !== 'recit' || !Array.isArray(review.content)) return;
+        review.content.forEach(rawCard => {
+            const card = normalizeSrsCard(rawCard);
+            if (card && (!card.nextReview || card.nextReview <= now)) due += 1;
+        });
+    });
+    return due;
+};
+
+const formatSrsDelay = (ms) => {
+    const totalMinutes = Math.max(1, Math.round(srsNumber(ms, 0) / 60000));
+    if (totalMinutes < 60) return `${totalMinutes} min`;
+    if (totalMinutes < 1440) {
+        const hours = Math.round(totalMinutes / 60);
+        return `${hours} hour${hours === 1 ? '' : 's'}`;
+    }
+    const days = Math.round(totalMinutes / 1440);
+    return `${days} day${days === 1 ? '' : 's'}`;
+};
+
+const reviewSubjectLabel = (review) => {
+    const explicit = String(review?.subjectName ?? review?.subject ?? '').trim();
+    if (explicit) return explicit;
+    const title = String(review?.title || '').trim();
+    const parts = title.split(/\s+[-–—:|]\s+/);
+    const prefix = parts.length > 1 ? parts[0].trim() : '';
+    return prefix || 'General';
+};
+
 const calculateSM2 = (card, quality) => {
-    // quality: 0=Again, 3=Hard, 4=Good, 5=Easy
-    let { interval = 0, repetitions = 0, easeFactor = 2.5 } = card;
+    const q = srsNumber(quality, 0);
+    let interval = Math.max(0, srsNumber(card?.interval, 0));
+    let repetitions = Math.max(0, Math.floor(srsNumber(card?.repetitions, 0)));
+    let easeFactor = Math.max(1.3, srsNumber(card?.easeFactor, 2.5));
 
-    if (quality < 3) {
-        // Failed recall: Reset progress, show again tomorrow
-        repetitions = 0;
-        interval = 1; 
-    } else {
-        // Successful recall
-        if (repetitions === 0) interval = 1;
-        else if (repetitions === 1) interval = 6;
-        else interval = Math.round(interval * easeFactor);
-
-        repetitions += 1;
+    if (q < 3) {
+        // Failed recall: keep the card in the session and bring it back in 10 minutes.
+        return { interval: 0, repetitions: 0, easeFactor, nextReview: Date.now() + SRS_AGAIN_DELAY_MS };
     }
 
-    // Update Ease Factor
-    easeFactor = easeFactor + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
-    if (easeFactor < 1.3) easeFactor = 1.3; // Minimum ease factor
+    if (repetitions === 0) interval = 1;
+    else if (repetitions === 1) interval = 6;
+    else interval = Math.round(interval * easeFactor);
+    repetitions += 1;
 
-    // Calculate next review date in milliseconds
+    easeFactor = easeFactor + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
+    if (easeFactor < 1.3) easeFactor = 1.3;
+
     const nextReview = Date.now() + (interval * 24 * 60 * 60 * 1000);
-    
     return { interval, repetitions, easeFactor, nextReview };
 };
-   
+
 const cleanAiJsonResponse = (text) => {
     return text.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
 };
-       class SavedReviewsView {
-                constructor() { this.unsubscribe = null; }
-                render() { return `<div class="max-w-5xl mx-auto h-full flex flex-col pb-24"><div class="flex justify-between items-center mb-6 flex-shrink-0"><h3 class="text-xl font-bold text-slate-700">My Saved Reviews & SRS</h3></div><div class="bg-white rounded-xl shadow-sm border border-slate-200 flex-1 overflow-hidden flex flex-col"><div id="saved-reviews-list" class="overflow-y-auto flex-1 p-6 space-y-4"></div></div></div>`; }
-                init() {
+        class SavedReviewsView {
+            constructor() {
+                this.unsubscribe = null;
+                this.reviews = [];
+                this.activeSubjectFilter = 'all';
+                this.session = null;
+            }
+            render() {
+                return `<div class="max-w-5xl mx-auto h-full flex flex-col pb-24">
+                    <div class="flex justify-between items-center mb-6 flex-shrink-0">
+                        <div>
+                            <h3 class="text-xl font-bold text-slate-700">Review Queue</h3>
+                            <p class="text-xs text-slate-500 mt-1">Focused spaced-repetition sessions and your saved mock exams.</p>
+                        </div>
+                    </div>
+                    <div id="review-session-host"></div>
+                    <div id="review-queue-library">
+                        <div id="review-queue-dashboard"></div>
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 mt-5 overflow-hidden flex flex-col">
+                            <div id="saved-reviews-list" class="overflow-y-auto flex-1 p-6 space-y-4"></div>
+                        </div>
+                    </div>
+                </div>`;
+            }
+            init() {
                 this.unsubscribe = AppDB.subscribe('reviews', (snapshot) => {
-                const list = document.getElementById('saved-reviews-list'); if (!list) return; list.innerHTML = '';
-                if (snapshot.empty) { list.innerHTML = `<div class="flex flex-col items-center justify-center h-64 text-slate-400"><i class="fas fa-archive text-5xl mb-4 opacity-30"></i><p>No saved reviews yet.</p></div>`; return; }
-                window.appHandlers.savedExamData = {}; window.appHandlers.savedReviewData = {};
-                const sortedReviews = []; snapshot.forEach(doc => sortedReviews.push({ id: doc.id, ...doc.data() }));
-                sortedReviews.sort((a, b) => (a.title || '').toLowerCase().localeCompare((b.title || '').toLowerCase()));
-                sortedReviews.forEach(data => {
-                window.appHandlers.savedReviewData[data.id] = data.content;
-                const row = document.createElement('div'); row.className = "p-5 border border-slate-200 rounded-xl hover:border-blue-300 bg-slate-50 transition shadow-sm";
-                let contentHtml = ''; let textForDownload = ''; const displayTitle = data.title || 'Review'; const reviewItems = Array.isArray(data.content) ? data.content : [];
-                if (data.type === 'recit') {
-                const now = Date.now(); let dueCards = []; let futureCards = [];
-                reviewItems.forEach((c, i) => { textForDownload += `Q${i+1}: ${c.front}\nA: ${c.back}\n\n`; if (!c.nextReview || c.nextReview <= now) { dueCards.push({card: c, index: i}); } else { futureCards.push({card: c, index: i}); } });
-                contentHtml = `<div class="mb-4 flex justify-between items-center bg-blue-50 p-3 rounded-lg border border-blue-100"><span class="font-bold text-blue-800"><i class="fas fa-brain mr-2"></i> Spaced Repetition (SM-2)</span><span class="text-sm font-bold bg-white text-blue-600 px-3 py-1 rounded shadow-sm">${dueCards.length} Due Today</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">`;
-                dueCards.forEach(({card, index}) => { contentHtml += `<div class="border border-slate-200 rounded-xl p-5 bg-white shadow-sm flex flex-col justify-between group"><div><p class="text-[10px] text-red-600 font-bold uppercase mb-2 tracking-widest"><i class="fas fa-exclamation-circle"></i> Due For Review</p><p class="text-sm font-semibold text-slate-800 mb-4 leading-relaxed">${Security.escapeHTML(card.front)}</p></div><details class="text-sm group-details cursor-pointer outline-none mt-auto border-t border-slate-100 pt-3"><summary class="text-xs text-amber-600 font-bold hover:text-amber-700 outline-none list-none select-none">(Reveal Answer)</summary><div class="mt-3 p-3 bg-amber-50 rounded border border-amber-200 text-slate-700 leading-relaxed shadow-inner mb-3">${Security.escapeHTML(card.back)}</div><div class="grid grid-cols-4 gap-2 mt-2"><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 0)" class="bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold py-1.5 rounded transition">Again</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 3)" class="bg-orange-100 hover:bg-orange-200 text-orange-700 text-xs font-bold py-1.5 rounded transition">Hard</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 4)" class="bg-blue-100 hover:bg-blue-200 text-blue-700 text-xs font-bold py-1.5 rounded transition">Good</button><button onclick="window.appHandlers.rateFlashcard('${data.id}', ${index}, 5)" class="bg-green-100 hover:bg-green-200 text-green-700 text-xs font-bold py-1.5 rounded transition">Easy</button></div></details></div>`; });
-                if(futureCards.length > 0) {
-                contentHtml += `</div><h5 class="font-bold text-sm text-slate-500 mb-3 border-b border-slate-200 pb-2">Scheduled for Later (${futureCards.length})</h5><div class="grid grid-cols-1 md:grid-cols-2 gap-4 opacity-70">`;
-                futureCards.forEach(({card, index}) => { const days = Math.ceil((card.nextReview - now) / (1000 * 60 * 60 * 24)); contentHtml += `<div class="border border-slate-200 rounded-xl p-5 bg-slate-50 flex flex-col justify-between"><div><p class="text-[10px] text-slate-500 font-bold uppercase mb-2 tracking-widest"><i class="fas fa-clock mr-1"></i> Due in ${days} days</p><p class="text-sm font-semibold text-slate-600 mb-2">${Security.escapeHTML(card.front)}</p></div></div>`; });
-                }
-                contentHtml += `</div>`;
-                } else {
-                window.appHandlers.savedExamData[data.id] = reviewItems;
-                const savedExamRecord = SavedExamAnswerStore.load(data.id);
-                const savedExamAnswers = savedExamRecord.answers || {};
-                const savedExamFeedback = savedExamRecord.feedback || {};
-                reviewItems.forEach((c, i) => {
-                textForDownload += `Question ${i+1}:\n${c.question}\n\nSuggested Guide:\n${c.suggested_answer}\n\n-----------------\n\n`;
-                contentHtml += `<div class="mb-8 p-5 bg-white border border-slate-200 rounded-xl shadow-sm"><h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i+1}</h4><p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(c.question)}</p><textarea id="saved-exam-answer-${data.id}-${i}" class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" placeholder="Type your answer here...">${Security.escapeHTML(typeof savedExamAnswers[i] === 'string' ? savedExamAnswers[i] : '')}</textarea><div class="mt-4"><button onclick="window.appHandlers.evaluateAnswer(${i}, '${data.id}')" id="btn-eval-${data.id}-${i}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition"><i class="fas fa-check-double mr-1"></i> Check Answer</button></div><div id="eval-result-${data.id}-${i}" class="mt-4 ${savedExamFeedback[i] ? '' : 'hidden'}">${savedExamFeedback[i] ? buildReviewFeedbackHtml(savedExamFeedback[i]) : ''}</div><details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4"><summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none"><i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer</summary><div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(c.suggested_answer)}</div></details></div>`;
+                    const list = document.getElementById('saved-reviews-list');
+                    if (!list) return;
+                    this.reviews = [];
+                    snapshot.forEach(record => {
+                        const data = record.data() || {};
+                        this.reviews.push({ id: record.id, ...data });
+                    });
+                    this.reviews.sort((a, b) => String(a?.title || '').toLowerCase().localeCompare(String(b?.title || '').toLowerCase()));
+                    window.appHandlers.savedExamData = {};
+                    window.appHandlers.savedReviewData = {};
+                    this.renderQueue();
                 });
+                if (this.session) this.renderSession();
+            }
+            getGroupStats() {
+                const groups = new Map();
+                let totalDue = 0;
+                let totalFuture = 0;
+                let totalCards = 0;
+                let totalDecks = 0;
+                const now = Date.now();
+                this.reviews.forEach(review => {
+                    if (!review || review.type !== 'recit') return;
+                    totalDecks += 1;
+                    const label = reviewSubjectLabel(review);
+                    if (!groups.has(label)) groups.set(label, { label, due: 0, future: 0, total: 0, decks: 0 });
+                    const group = groups.get(label);
+                    group.decks += 1;
+                    const content = Array.isArray(review.content) ? review.content : [];
+                    content.forEach(card => {
+                        const normalized = normalizeSrsCard(card);
+                        if (!normalized) return;
+                        const isDue = !normalized.nextReview || normalized.nextReview <= now;
+                        group.total += 1;
+                        totalCards += 1;
+                        if (isDue) { group.due += 1; totalDue += 1; }
+                        else { group.future += 1; totalFuture += 1; }
+                    });
+                });
+                return { groups, totalDue, totalFuture, totalCards, totalDecks };
+            }
+            renderQueue() {
+                const list = document.getElementById('saved-reviews-list');
+                const dashboard = document.getElementById('review-queue-dashboard');
+                if (!list || !dashboard) return;
+                const stats = this.getGroupStats();
+                if (this.activeSubjectFilter !== 'all' && !stats.groups.has(this.activeSubjectFilter)) this.activeSubjectFilter = 'all';
+                const selected = this.activeSubjectFilter === 'all'
+                    ? { label: 'All subjects', due: stats.totalDue, future: stats.totalFuture, total: stats.totalCards, decks: stats.totalDecks }
+                    : stats.groups.get(this.activeSubjectFilter);
+                const sortedGroups = [...stats.groups.values()].sort((a, b) => a.label.localeCompare(b.label));
+                dashboard.innerHTML = `
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="md:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div>
+                                <p class="text-[10px] uppercase tracking-widest font-black text-amber-600">Spaced Repetition</p>
+                                <p class="text-3xl font-black text-slate-800 mt-1">${selected.due} <span class="text-base font-bold text-slate-500">due now</span></p>
+                                <p class="text-xs text-slate-500 mt-1">${selected.total} flashcard${selected.total === 1 ? '' : 's'} in ${selected.decks} deck${selected.decks === 1 ? '' : 's'} • ${selected.future} scheduled later</p>
+                            </div>
+                            <button onclick="window.appHandlers.startReviewSession()" ${selected.due ? '' : 'disabled'} class="${selected.due ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm' : 'bg-slate-100 text-slate-400 cursor-not-allowed'} px-5 py-3 rounded-xl text-sm font-black transition"><i class="fas fa-play mr-2"></i>${selected.due ? `Review ${selected.due} due` : 'All caught up'}</button>
+                        </div>
+                        <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                            <label for="rq-subject-filter" class="block text-[10px] uppercase tracking-widest font-black text-slate-400 mb-2">Filter by Subject</label>
+                            <select id="rq-subject-filter" onchange="window.appHandlers.setReviewQueueFilter(this.value)" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm bg-white outline-none focus:ring-2 focus:ring-amber-400">
+                                <option value="all" ${this.activeSubjectFilter === 'all' ? 'selected' : ''}>All subjects (${stats.totalDue} due)</option>
+                                ${sortedGroups.map(group => `<option value="${Security.escapeHTML(group.label)}" ${this.activeSubjectFilter === group.label ? 'selected' : ''}>${Security.escapeHTML(group.label)} (${group.due} due)</option>`).join('')}
+                            </select>
+                            <p class="text-[11px] text-slate-400 mt-2">${stats.totalDecks} flashcard deck${stats.totalDecks === 1 ? '' : 's'} saved</p>
+                        </div>
+                    </div>`;
+                const visible = this.reviews.filter(review => this.activeSubjectFilter === 'all' || reviewSubjectLabel(review) === this.activeSubjectFilter);
+                list.innerHTML = '';
+                if (!visible.length) {
+                    const emptyText = this.reviews.length
+                        ? `No saved reviews match <b>${Security.escapeHTML(this.activeSubjectFilter)}</b>.`
+                        : 'No saved reviews yet. Generate a recitation flashcard set or mock exam from Mock Review to get started.';
+                    list.innerHTML = `<div class="flex flex-col items-center justify-center h-64 text-slate-400"><i class="fas fa-archive text-5xl mb-4 opacity-30"></i><p>${emptyText}</p></div>`;
+                    return;
                 }
-                row.innerHTML = `<div class="flex justify-between items-start"><div class="flex-1 pr-4"><h4 class="font-bold text-slate-800 serif-text text-lg leading-snug">${Security.escapeHTML(displayTitle)}</h4><span class="inline-block mt-2 ${data.type === 'recit' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'} px-2 py-1 rounded text-xs font-bold uppercase tracking-wider">${data.type === 'recit' ? 'Flashcards' : 'Mock Exam'}</span></div><button onclick="window.appHandlers.deleteReview('${data.id}')" class="text-slate-300 hover:text-red-500 transition bg-white border border-slate-200 p-2 rounded shadow-sm"><i class="fas fa-trash"></i></button></div><details class="mt-4 group cursor-pointer outline-none"><summary class="font-bold text-sm text-blue-600 hover:text-blue-800 outline-none list-none flex items-center gap-2 select-none border-t border-slate-200 pt-3"><div class="flex items-center gap-2 flex-1"><i class="fas fa-chevron-right text-xs transition-transform group-open:rotate-90"></i> Open Material</div><div class="flex gap-2"><button type="button" data-review-action="print" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Print"><i class="fas fa-print"></i></button><button type="button" data-review-action="download" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Download"><i class="fas fa-download"></i></button></div></summary><div class="mt-4 cursor-text border-t border-slate-200 pt-4">${contentHtml}</div></details>`;
+                visible.forEach(data => {
+                    try {
+                        const row = this.buildReviewRow(data);
+                        if (row) list.appendChild(row);
+                    } catch (error) {
+                        console.warn('Could not render saved review:', data && data.id, error);
+                        const fallback = document.createElement('div');
+                        fallback.className = 'p-5 border border-red-200 rounded-xl bg-red-50';
+                        const safeId = String(data && data.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                        fallback.innerHTML = `<div class="flex justify-between items-start gap-3"><div><h4 class="font-bold text-slate-800">${Security.escapeHTML(String((data && data.title) || 'Saved Review'))}</h4><p class="text-xs text-red-700 mt-1">This saved review has an unreadable record and was skipped safely.</p></div><button onclick="window.appHandlers.deleteReview('${safeId}')" class="text-red-400 hover:text-red-600 bg-white border border-red-200 p-2 rounded shadow-sm"><i class="fas fa-trash"></i></button></div>`;
+                        list.appendChild(fallback);
+                    }
+                });
+            }
+            buildReviewRow(data) {
+                const id = data.id;
+                const type = data.type === 'recit' ? 'recit' : 'exam';
+                const content = Array.isArray(data.content) ? data.content : null;
+                const displayTitle = String(data.title || 'Review');
+                const subjectLabel = reviewSubjectLabel(data);
+                const safeId = String(id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                window.appHandlers.savedReviewData[id] = content || [];
+                const row = document.createElement('div');
+                row.className = 'p-5 border border-slate-200 rounded-xl hover:border-blue-300 bg-slate-50 transition shadow-sm';
+                let contentHtml = '';
+                let textForDownload = '';
+                if (type === 'recit') {
+                    const normalizedCards = [];
+                    let malformedCount = 0;
+                    (content || []).forEach((c, index) => {
+                        const normalized = normalizeSrsCard(c);
+                        if (normalized) normalizedCards.push({ card: normalized, index });
+                        else malformedCount += 1;
+                    });
+                    const now = Date.now();
+                    const dueCards = [];
+                    const futureCards = [];
+                    normalizedCards.forEach(({ card, index }) => {
+                        textForDownload += `Q${index + 1}: ${card.front}\nA: ${card.back}\n\n`;
+                        if (!card.nextReview || card.nextReview <= now) dueCards.push({ card, index });
+                        else futureCards.push({ card, index });
+                    });
+                    futureCards.sort((a, b) => a.card.nextReview - b.card.nextReview);
+                    const nextDue = futureCards.length ? futureCards[0].card.nextReview : null;
+                    contentHtml = `
+                        <div class="mb-4 flex flex-wrap justify-between items-center gap-2 bg-blue-50 p-3 rounded-lg border border-blue-100">
+                            <span class="font-bold text-blue-800"><i class="fas fa-brain mr-2"></i> Spaced Repetition (SM-2)</span>
+                            <span class="text-xs font-bold bg-white text-blue-600 px-3 py-1 rounded shadow-sm">${dueCards.length} due • ${futureCards.length} scheduled</span>
+                        </div>
+                        ${!content ? `<p class="text-sm text-red-600">This flashcard deck has an unreadable format and could not be opened.</p>` : `
+                        ${dueCards.length
+                            ? `<button onclick="window.appHandlers.startReviewSession('${safeId}')" class="mb-4 w-full sm:w-auto bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 rounded-lg text-sm font-black shadow-sm transition"><i class="fas fa-play mr-2"></i>Review ${dueCards.length} due in this deck</button>`
+                            : `<div class="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-bold text-emerald-700"><i class="fas fa-circle-check mr-1"></i>Caught up${nextDue ? ` — next card due in ${formatSrsDelay(nextDue - now)}` : ''}</div>`}
+                        ${malformedCount ? `<p class="mb-3 text-[11px] font-bold text-amber-700"><i class="fas fa-triangle-exclamation mr-1"></i>${malformedCount} unreadable card${malformedCount === 1 ? '' : 's'} skipped safely.</p>` : ''}
+                        ${normalizedCards.length ? `<details class="mt-2 text-sm group"><summary class="cursor-pointer text-slate-500 font-bold text-xs uppercase tracking-wider outline-none select-none"><i class="fas fa-layer-group mr-1"></i>Browse all cards (${normalizedCards.length})</summary><div class="mt-3 space-y-2">${normalizedCards.map(({ card, index }) => {
+                            const isDue = !card.nextReview || card.nextReview <= now;
+                            return `<details class="border border-slate-200 rounded-lg p-3 bg-white"><summary class="cursor-pointer outline-none select-none flex items-start justify-between gap-3"><span class="text-sm text-slate-800 font-medium">${Security.escapeHTML(card.front)}</span><span class="shrink-0 text-[10px] font-black uppercase tracking-wider ${isDue ? 'text-red-600' : 'text-slate-400'}">${isDue ? 'Due' : `Due in ${formatSrsDelay(card.nextReview - now)}`}</span></summary><p class="mt-3 pt-3 border-t border-slate-100 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">${Security.escapeHTML(card.back)}</p></details>`;
+                        }).join('')}</div></details>` : `<p class="text-sm text-slate-400">No valid flashcards found in this saved review.</p>`}` }
+                    `;
+                } else {
+                    const reviewItems = content || [];
+                    window.appHandlers.savedExamData[id] = reviewItems;
+                    const savedExamRecord = SavedExamAnswerStore.load(id);
+                    const savedExamAnswers = savedExamRecord.answers || {};
+                    const savedExamFeedback = savedExamRecord.feedback || {};
+                    if (!content) {
+                        contentHtml = `<p class="text-sm text-red-600">This saved mock exam has an unreadable format and could not be opened.</p>`;
+                    } else {
+                        reviewItems.forEach((c, i) => {
+                            if (!c || typeof c !== 'object') {
+                                contentHtml += `<div class="mb-6 p-5 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">Question ${i + 1} is unreadable and was skipped safely.</div>`;
+                                return;
+                            }
+                            textForDownload += `Question ${i + 1}:\n${c.question || ''}\n\nSuggested Guide:\n${c.suggested_answer || ''}\n\n-----------------\n\n`;
+                            contentHtml += `<div class="mb-8 p-5 bg-white border border-slate-200 rounded-xl shadow-sm"><h4 class="font-bold mb-3 text-lg font-sans text-blue-800">Question ${i + 1}</h4><p class="mb-5 leading-relaxed text-justify whitespace-pre-wrap">${Security.escapeHTML(c.question || '')}</p><textarea id="saved-exam-answer-${safeId}-${i}" class="w-full p-4 border border-slate-200 rounded-lg font-sans text-sm focus:ring-0 outline-none resize-y min-h-[150px] shadow-inner bg-slate-50 placeholder-slate-400" placeholder="Type your answer here...">${Security.escapeHTML(typeof savedExamAnswers[i] === 'string' ? savedExamAnswers[i] : '')}</textarea><div class="mt-4"><button onclick="window.appHandlers.evaluateAnswer(${i}, '${safeId}')" id="btn-eval-${safeId}-${i}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition"><i class="fas fa-check-double mr-1"></i> Check Answer</button></div><div id="eval-result-${safeId}-${i}" class="mt-4 ${savedExamFeedback[i] ? '' : 'hidden'}">${savedExamFeedback[i] ? buildReviewFeedbackHtml(savedExamFeedback[i]) : ''}</div><details class="mt-5 font-sans text-sm group border-t border-slate-100 pt-4"><summary class="cursor-pointer text-amber-600 font-bold flex items-center gap-2 hover:text-amber-700 outline-none list-none"><i class="fas fa-lightbulb transition-transform group-open:text-green-500"></i> Show Suggested Answer</summary><div class="mt-3 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap">${Security.escapeHTML(c.suggested_answer || '')}</div></details></div>`;
+                        });
+                    }
+                }
+                row.innerHTML = `<div class="flex justify-between items-start"><div class="flex-1 pr-4"><h4 class="font-bold text-slate-800 serif-text text-lg leading-snug">${Security.escapeHTML(displayTitle)}</h4><span class="inline-block mt-2 bg-slate-100 text-slate-600 px-2 py-1 rounded text-xs font-bold uppercase tracking-wider">${Security.escapeHTML(subjectLabel)}</span><span class="inline-block mt-2 ml-1 ${type === 'recit' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'} px-2 py-1 rounded text-xs font-bold uppercase tracking-wider">${type === 'recit' ? 'Flashcards' : 'Mock Exam'}</span></div><button onclick="window.appHandlers.deleteReview('${safeId}')" class="text-slate-300 hover:text-red-500 transition bg-white border border-slate-200 p-2 rounded shadow-sm"><i class="fas fa-trash"></i></button></div><details class="mt-4 group cursor-pointer outline-none"><summary class="font-bold text-sm text-blue-600 hover:text-blue-800 outline-none list-none flex items-center gap-2 select-none border-t border-slate-200 pt-3"><div class="flex items-center gap-2 flex-1"><i class="fas fa-chevron-right text-xs transition-transform group-open:rotate-90"></i> Open Material</div><div class="flex gap-2"><button type="button" data-review-action="print" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Print"><i class="fas fa-print"></i></button><button type="button" data-review-action="download" class="text-xs text-slate-400 hover:text-blue-600 p-1" title="Download"><i class="fas fa-download"></i></button></div></summary><div class="mt-4 cursor-text border-t border-slate-200 pt-4">${contentHtml}</div></details>`;
                 row.querySelectorAll('[data-review-action]').forEach(btn => {
                     btn.addEventListener('click', (event) => {
                         event.preventDefault();
@@ -5264,11 +5458,162 @@ const cleanAiJsonResponse = (text) => {
                         persistExamAnswer(match[1], Number(match[2]), area.value);
                     });
                 });
-                list.appendChild(row);
+                return row;
+            }
+            startSession(reviewId = null) {
+                const now = Date.now();
+                const filter = reviewId ? null : this.activeSubjectFilter;
+                const sourceReviews = this.reviews.filter(review => {
+                    if (!review || review.type !== 'recit') return false;
+                    if (reviewId) return review.id === reviewId;
+                    return filter === 'all' || reviewSubjectLabel(review) === filter;
                 });
+                const queue = [];
+                sourceReviews.forEach(review => {
+                    const subjectLabel = reviewSubjectLabel(review);
+                    const reviewTitle = String(review.title || 'Untitled Deck');
+                    (Array.isArray(review.content) ? review.content : []).forEach((card, index) => {
+                        const normalized = normalizeSrsCard(card);
+                        if (!normalized) return;
+                        if (!normalized.nextReview || normalized.nextReview <= now) {
+                            queue.push({ key: `${review.id}::${index}`, reviewId: review.id, reviewTitle, subjectLabel, cardIndex: index, front: normalized.front, back: normalized.back, card: { ...normalized } });
+                        }
+                    });
                 });
+                if (!queue.length) {
+                    alert('No flashcards are due in this selection.');
+                    return;
                 }
+                const deck = reviewId ? this.reviews.find(review => review.id === reviewId) : null;
+                const groupLabel = deck ? String(deck.title || 'Review Session') : (filter === 'all' ? 'All subjects' : filter);
+                this.session = {
+                    queue,
+                    current: null,
+                    initialTotal: queue.length,
+                    groupLabel,
+                    reviewId: reviewId || '',
+                    ratings: { again: 0, hard: 0, good: 0, easy: 0 },
+                    resolvedKeys: new Set(),
+                    answered: 0,
+                    finished: false,
+                    revealed: false,
+                    notice: '',
+                    busy: false
+                };
+                this.nextSessionCard();
+                this.renderSession();
+            }
+            nextSessionCard() {
+                const session = this.session;
+                if (!session) return;
+                session.current = session.queue.shift() || null;
+                session.revealed = false;
+                if (!session.current) session.finished = true;
+            }
+            async rateSessionCard(quality) {
+                const session = this.session;
+                if (!session || !session.current || session.busy) return;
+                const current = session.current;
+                session.busy = true;
+                document.querySelectorAll('#review-session-card button[data-rating]').forEach(button => { button.disabled = true; });
+                const result = await window.appHandlers.rateFlashcard(current.reviewId, current.cardIndex, quality);
+                session.busy = false;
+                if (!result || !result.ok) {
+                    this.renderSession();
+                    return;
                 }
+                const q = Number(quality);
+                const updatedCard = normalizeSrsCard(result.card) || current.card;
+                if (q === 0) {
+                    session.ratings.again += 1;
+                    current.card = { ...current.card, ...updatedCard };
+                    session.queue.push(current);
+                    session.notice = `Again — card re-queued in this session and scheduled again in ${formatSrsDelay(updatedCard.nextReview - Date.now())}.`;
+                } else {
+                    if (q === 3) session.ratings.hard += 1;
+                    else if (q === 4) session.ratings.good += 1;
+                    else session.ratings.easy += 1;
+                    session.resolvedKeys.add(current.key);
+                    session.notice = `Saved — next review in ${formatSrsDelay(updatedCard.nextReview - Date.now())}.`;
+                }
+                session.answered += 1;
+                this.nextSessionCard();
+                this.renderSession();
+            }
+            revealAnswer() {
+                const session = this.session;
+                if (!session || session.finished || !session.current) return;
+                session.revealed = true;
+                this.renderSession();
+            }
+            endSession() {
+                if (!this.session) return;
+                if (!this.session.finished && !window.confirm('End this review session? Cards you already rated are saved.')) return;
+                this.session = null;
+                const host = document.getElementById('review-session-host');
+                if (host) host.innerHTML = '';
+                const library = document.getElementById('review-queue-library');
+                if (library) library.classList.remove('hidden');
+                this.renderQueue();
+            }
+            renderSession() {
+                const host = document.getElementById('review-session-host');
+                if (!host) return;
+                const library = document.getElementById('review-queue-library');
+                const session = this.session;
+                if (!session) {
+                    host.innerHTML = '';
+                    if (library) library.classList.remove('hidden');
+                    return;
+                }
+                if (library) library.classList.add('hidden');
+                const remaining = (session.current ? 1 : 0) + session.queue.length;
+                const resolved = session.resolvedKeys.size;
+                const pct = session.initialTotal ? Math.min(100, Math.round((resolved / session.initialTotal) * 100)) : 100;
+                const ratingChips = `<div class="flex flex-wrap gap-2 mt-3 text-[10px] font-black uppercase tracking-wider"><span class="px-2 py-1 rounded bg-red-50 text-red-600">Again ${session.ratings.again}</span><span class="px-2 py-1 rounded bg-orange-50 text-orange-700">Hard ${session.ratings.hard}</span><span class="px-2 py-1 rounded bg-blue-50 text-blue-700">Good ${session.ratings.good}</span><span class="px-2 py-1 rounded bg-emerald-50 text-emerald-700">Easy ${session.ratings.easy}</span></div>`;
+                if (session.finished || !session.current) {
+                    host.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl shadow-sm p-8 text-center mb-5">
+                        <div class="w-16 h-16 mx-auto rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl mb-4"><i class="fas fa-circle-check"></i></div>
+                        <h4 class="text-2xl font-black text-slate-800">Session complete</h4>
+                        <p class="text-sm text-slate-500 mt-2">You resolved ${session.initialTotal} card${session.initialTotal === 1 ? '' : 's'} from ${Security.escapeHTML(session.groupLabel)}.</p>
+                        <div class="flex justify-center">${ratingChips}</div>
+                        <button onclick="window.appHandlers.endReviewSession()" class="mt-6 bg-blue-700 hover:bg-blue-800 text-white px-5 py-2.5 rounded-xl text-sm font-bold"><i class="fas fa-arrow-left mr-2"></i>Back to Review Queue</button>
+                    </div>`;
+                    return;
+                }
+                const current = session.current;
+                const delayPreview = (quality) => formatSrsDelay(calculateSM2(current.card, quality).nextReview - Date.now());
+                host.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-5">
+                    <div class="p-5 bg-gradient-to-r from-slate-900 to-indigo-800 text-white flex flex-wrap justify-between items-center gap-3">
+                        <div><p class="text-[10px] uppercase tracking-[.2em] font-black text-indigo-200">Focused Review Session</p><h4 class="text-xl font-black mt-1">${Security.escapeHTML(session.groupLabel)}</h4></div>
+                        <button onclick="window.appHandlers.endReviewSession()" class="bg-white/10 hover:bg-white/20 border border-white/20 px-4 py-2 rounded-lg text-xs font-bold"><i class="fas fa-stop mr-1"></i>End Session</button>
+                    </div>
+                    <div class="p-4 border-b border-slate-100 bg-slate-50">
+                        <div class="flex flex-wrap justify-between gap-2 text-xs font-bold text-slate-600"><span>${resolved} of ${session.initialTotal} resolved • ${session.answered} rating${session.answered === 1 ? '' : 's'} saved</span><span>${remaining} card${remaining === 1 ? '' : 's'} left in session</span></div>
+                        <div class="h-2 bg-slate-200 rounded-full mt-2 overflow-hidden"><div class="h-full bg-indigo-600 transition-all" style="width:${pct}%"></div></div>
+                        ${ratingChips}
+                    </div>
+                    <div id="review-session-card" class="p-6 md:p-8">
+                        ${session.notice ? `<p class="mb-4 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg p-3"><i class="fas fa-circle-info mr-1"></i>${Security.escapeHTML(session.notice)}</p>` : ''}
+                        <div class="flex flex-wrap items-center gap-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                            <span class="bg-slate-100 text-slate-600 px-2 py-1 rounded">${Security.escapeHTML(current.subjectLabel)}</span>
+                            <span class="bg-blue-50 text-blue-700 px-2 py-1 rounded">${Security.escapeHTML(current.reviewTitle)}</span>
+                            <span>Card ${current.cardIndex + 1}</span>
+                        </div>
+                        <p class="mt-4 text-xl md:text-2xl font-bold text-slate-800 leading-relaxed whitespace-pre-wrap">${Security.escapeHTML(current.front)}</p>
+                        ${!session.revealed
+                            ? `<div class="mt-6"><button onclick="window.appHandlers.revealReviewAnswer()" class="w-full sm:w-auto bg-slate-800 hover:bg-slate-700 text-white px-6 py-3 rounded-xl text-sm font-black shadow-sm"><i class="fas fa-eye mr-2"></i>Show Answer</button><p class="text-[11px] text-slate-400 mt-2">Recall the rule first, then reveal the answer to rate yourself honestly.</p></div>`
+                            : `<div class="mt-6 p-5 bg-amber-50 border border-amber-200 rounded-xl text-slate-800 leading-relaxed shadow-inner whitespace-pre-wrap"><p class="text-[10px] font-black uppercase tracking-wider text-amber-700 mb-2">Answer</p><div class="text-base">${Security.escapeHTML(current.back)}</div></div>
+                               <div class="mt-5 grid grid-cols-2 md:grid-cols-4 gap-3">
+                                   <button data-rating="0" onclick="window.appHandlers.rateSessionCard(0)" class="bg-red-100 hover:bg-red-200 text-red-700 px-3 py-3 rounded-xl text-left transition"><span class="block text-sm font-black">Again</span><span class="block text-[11px] font-bold opacity-70 mt-0.5">${delayPreview(0)}</span></button>
+                                   <button data-rating="3" onclick="window.appHandlers.rateSessionCard(3)" class="bg-orange-100 hover:bg-orange-200 text-orange-700 px-3 py-3 rounded-xl text-left transition"><span class="block text-sm font-black">Hard</span><span class="block text-[11px] font-bold opacity-70 mt-0.5">${delayPreview(3)}</span></button>
+                                   <button data-rating="4" onclick="window.appHandlers.rateSessionCard(4)" class="bg-blue-100 hover:bg-blue-200 text-blue-700 px-3 py-3 rounded-xl text-left transition"><span class="block text-sm font-black">Good</span><span class="block text-[11px] font-bold opacity-70 mt-0.5">${delayPreview(4)}</span></button>
+                                   <button data-rating="5" onclick="window.appHandlers.rateSessionCard(5)" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-700 px-3 py-3 rounded-xl text-left transition"><span class="block text-sm font-black">Easy</span><span class="block text-[11px] font-bold opacity-70 mt-0.5">${delayPreview(5)}</span></button>
+                               </div>`}
+                    </div>
+                </div>`;
+            }
+        }
 
         class LexVocabView {
             constructor() {
@@ -6120,7 +6465,7 @@ const cleanAiJsonResponse = (text) => {
         class StudyLabView {
             constructor(){this.unsubscribeReviews=null;}
             render(){ const cards=[['adaptive_study','fa-chart-line','Adaptive Study','Mastery scores, weakness detection, and today’s recommended study queue.'],['knowledge_vault','fa-vault','Knowledge Vault','Persistent subject/topic knowledge saved from research, cases, notes, doctrines, and codal work.'],['codal_trainer','fa-eye-slash','Codal Trainer','Flashcards, recitation, exams, and provision comparisons.'],['review','fa-graduation-cap','Mock Review','Generate flashcards or Bar-style problems from notes and complete PDFs.'],['saved_reviews','fa-clock-rotate-left','Review Queue','Open saved reviews and answer due spaced-repetition cards.'],['mnemonic','fa-lightbulb','Mnemonic Mode','Create recall devices for elements and requisites.'],['issue_tree','fa-diagram-project','Visual Maps','Turn rules, elements, and exceptions into issue trees.'],['lex_vocab','fa-book-open','Legal Dictionary','A–Z Philippine-law lexicon with practice areas, Term of the Day, related terms, Tagalog explanations, Ask Lex, and flashcards.']]; return `<div class="max-w-6xl mx-auto pb-24"><div class="bg-gradient-to-r from-emerald-800 to-slate-900 rounded-2xl p-7 text-white shadow-lg mb-6"><p class="text-xs uppercase tracking-[.2em] text-emerald-200 font-black">Active Recall & Examination Prep</p><div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mt-2"><div><h3 class="text-3xl font-black serif-text">Study Lab</h3><p class="text-sm text-emerald-50/80 mt-2">Recall, mock exams, spaced repetition, mnemonics, visual maps, and vocabulary in one hub.</p></div><span id="study-lab-due" class="bg-white/10 border border-white/10 rounded-lg px-4 py-2 text-xs font-bold">Due cards: —</span></div></div><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">${cards.map(([v,i,t,c])=>`<button onclick="window.appHandlers.navigate('${v}')" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:shadow-md hover:border-emerald-300 transition"><div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl"><i class="fas ${i}"></i></div><h4 class="font-black text-slate-800 mt-4">${t}</h4><p class="text-sm text-slate-500 mt-2">${c}</p><p class="text-xs font-bold text-emerald-600 mt-4">Open <i class="fas fa-arrow-right ml-1"></i></p></button>`).join('')}</div></div>`; }
-            init(){ this.unsubscribeReviews=AppDB.subscribe('reviews',s=>{let due=0,now=Date.now();s.forEach(r=>{const d=r.data();if(d.type!=='recit'||!Array.isArray(d.content))return;d.content.forEach(c=>{const n=Number(c?.nextReview??0);if(!n||n<=now)due++;});});const e=document.getElementById('study-lab-due');if(e)e.textContent=`Due cards: ${due}`;}); }
+            init(){ this.unsubscribeReviews=AppDB.subscribe('reviews',s=>{const reviews=[];s.forEach(r=>reviews.push(r.data()||{}));const e=document.getElementById('study-lab-due');if(e)e.textContent=`Due cards: ${countDueSrsCards(reviews)}`;}); }
         }
 
         class KnowledgeVaultView {
@@ -6973,7 +7318,7 @@ Evaluate my response strictly against the ALAC framework:
             // ========================================================
             // V5 — ADAPTIVE STUDY
             // ========================================================
-            renderAdaptiveStudy: () => { const v=views.adaptive_study;if(!v)return;const attempts=[...(v.data.attempts||[]),...(v.data.advocacy||[]).filter(x=>x.status==='completed'&&Number.isFinite(Number(x.overallScore))).map(x=>({subjectName:x.subjectName||'General',topic:x.topic||x.title||'Advocacy',score:Number(x.overallScore),sourceType:'advocacy'}))],mastery=StudyEngine.masteryFromAttempts(attempts),now=Date.now();let due=0;(v.data.reviews||[]).forEach(r=>{if(r.type==='recit'&&Array.isArray(r.content))r.content.forEach(c=>{const n=Number(c?.nextReview||0);if(!n||n<=now)due++;});});const avg=mastery.length?Math.round(mastery.reduce((a,b)=>a+b.score,0)/mastery.length):0;const weak=mastery.filter(m=>m.score<70);const summary=document.getElementById('adaptive-summary');if(summary)summary.innerHTML=`<div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Overall Mastery</p><p class="text-3xl font-black text-slate-800 mt-2">${avg}%</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Due Flashcards</p><p class="text-3xl font-black text-amber-600 mt-2">${due}</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Weak Topics</p><p class="text-3xl font-black text-rose-600 mt-2">${weak.length}</p></div>`;const q=document.getElementById('adaptive-queue');if(q){const actions=[];if(due)actions.push(`<button onclick="window.appHandlers.navigate('saved_reviews')" class="w-full text-left p-4 rounded-xl bg-amber-50 border border-amber-200"><b>Review ${due} due flashcard${due===1?'':'s'}</b><p class="text-xs text-slate-500 mt-1">Protect recall before adding new material.</p></button>`);weak.slice(0,5).forEach(m=>actions.push(`<button onclick="window.appHandlers.openAdaptivePractice('${Security.escapeHTML(m.subjectName).replace(/'/g,"\\'")}', '${Security.escapeHTML(m.topic).replace(/'/g,"\\'")}')" class="w-full text-left p-4 rounded-xl bg-rose-50 border border-rose-200"><b>${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</b><p class="text-xs text-rose-700 mt-1">Mastery ${m.score}% • practice recommended</p></button>`));if(!actions.length)actions.push('<div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm"><b>No urgent weakness detected.</b> Continue your syllabus or create a new practice set.</div>');q.innerHTML=actions.join('');}const box=document.getElementById('adaptive-mastery');if(box){box.innerHTML=mastery.length?mastery.slice(0,15).map(m=>`<div><div class="flex justify-between gap-3 text-xs"><span class="font-bold text-slate-700">${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</span><span class="font-black ${m.score<60?'text-rose-600':m.score<80?'text-amber-600':'text-emerald-600'}">${m.score}%</span></div><div class="mastery-meter mt-1"><span style="width:${m.score}%"></span></div><p class="text-[10px] text-slate-400 mt-1">${m.attempts} recorded attempt${m.attempts===1?'':'s'}</p></div>`).join(''):'<p class="text-sm text-slate-400">Complete a Codal exam, mock exam, case recitation, or Advocacy Lab practice to begin building mastery.</p>'; } },
+            renderAdaptiveStudy: () => { const v=views.adaptive_study;if(!v)return;const attempts=[...(v.data.attempts||[]),...(v.data.advocacy||[]).filter(x=>x.status==='completed'&&Number.isFinite(Number(x.overallScore))).map(x=>({subjectName:x.subjectName||'General',topic:x.topic||x.title||'Advocacy',score:Number(x.overallScore),sourceType:'advocacy'}))],mastery=StudyEngine.masteryFromAttempts(attempts),now=Date.now();let due=countDueSrsCards(v.data.reviews||[],now);const avg=mastery.length?Math.round(mastery.reduce((a,b)=>a+b.score,0)/mastery.length):0;const weak=mastery.filter(m=>m.score<70);const summary=document.getElementById('adaptive-summary');if(summary)summary.innerHTML=`<div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Overall Mastery</p><p class="text-3xl font-black text-slate-800 mt-2">${avg}%</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Due Flashcards</p><p class="text-3xl font-black text-amber-600 mt-2">${due}</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Weak Topics</p><p class="text-3xl font-black text-rose-600 mt-2">${weak.length}</p></div>`;const q=document.getElementById('adaptive-queue');if(q){const actions=[];if(due)actions.push(`<button onclick="window.appHandlers.navigate('saved_reviews')" class="w-full text-left p-4 rounded-xl bg-amber-50 border border-amber-200"><b>Review ${due} due flashcard${due===1?'':'s'}</b><p class="text-xs text-slate-500 mt-1">Protect recall before adding new material.</p></button>`);weak.slice(0,5).forEach(m=>actions.push(`<button onclick="window.appHandlers.openAdaptivePractice('${Security.escapeHTML(m.subjectName).replace(/'/g,"\\'")}', '${Security.escapeHTML(m.topic).replace(/'/g,"\\'")}')" class="w-full text-left p-4 rounded-xl bg-rose-50 border border-rose-200"><b>${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</b><p class="text-xs text-rose-700 mt-1">Mastery ${m.score}% • practice recommended</p></button>`));if(!actions.length)actions.push('<div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm"><b>No urgent weakness detected.</b> Continue your syllabus or create a new practice set.</div>');q.innerHTML=actions.join('');}const box=document.getElementById('adaptive-mastery');if(box){box.innerHTML=mastery.length?mastery.slice(0,15).map(m=>`<div><div class="flex justify-between gap-3 text-xs"><span class="font-bold text-slate-700">${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</span><span class="font-black ${m.score<60?'text-rose-600':m.score<80?'text-amber-600':'text-emerald-600'}">${m.score}%</span></div><div class="mastery-meter mt-1"><span style="width:${m.score}%"></span></div><p class="text-[10px] text-slate-400 mt-1">${m.attempts} recorded attempt${m.attempts===1?'':'s'}</p></div>`).join(''):'<p class="text-sm text-slate-400">Complete a Codal exam, mock exam, case recitation, or Advocacy Lab practice to begin building mastery.</p>'; } },
             openAdaptivePractice: (subject,topic) => { window.appHandlers.navigate('codal_trainer');setTimeout(()=>{const s=document.getElementById('codal-subject'),t=document.getElementById('codal-topic');if(s){const opt=[...s.options].find(o=>o.value===subject||o.text===subject);if(opt)s.value=opt.value;}if(t)t.value=topic;window.appHandlers.setCodalCommand('recite');},100); },
 
             // ========================================================
@@ -14832,28 +15177,53 @@ generateReview: async () => {
     }
 },
             evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100%. Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const scoreMatch = rawFeedback.match(/(?:score[^0-9]{0,10})?(100|[1-9]?[0-9])\s*%/i); if(scoreMatch){ StudyEngine.recordAttempt({sourceType:'mock_exam',subjectName:'General',topic:reviewData.question?.slice(0,80)||'Mock Exam',score:Number(scoreMatch[1]),detail:'Mock Review'}); } persistExamAnswer(docId, index, userAnswer); persistExamFeedback(docId, index, feedback); resultDiv.innerHTML = buildReviewFeedbackHtml(feedback); } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
-          rateFlashcard: async (reviewId, cardIndex, quality) => { 
-    try { 
-        const reviewContent = window.appHandlers.savedReviewData[reviewId]; 
-        if (!reviewContent) return; 
-        let card = reviewContent[cardIndex]; 
-        
-        // Use the SM-2 algorithm to calculate the next interval and ease factor
-        const sm2Result = calculateSM2(card, quality);
-        
-        // Update the card with the new SM-2 properties
-        card.interval = sm2Result.interval;
-        card.repetitions = sm2Result.repetitions;
-        card.easeFactor = sm2Result.easeFactor;
-        card.nextReview = sm2Result.nextReview;
-        
-        reviewContent[cardIndex] = card; 
-        await AppDB.update('reviews', reviewId, { content: reviewContent }); 
-    } catch(e) { 
-        console.error("Error updating flashcard:", e); 
-        alert("Failed to save flashcard rating."); 
-    } 
-},
+            setReviewQueueFilter: (value) => {
+                const view = views.saved_reviews;
+                if (!view) return;
+                view.activeSubjectFilter = value || 'all';
+                view.renderQueue();
+            },
+            startReviewSession: (reviewId = null) => {
+                const view = views.saved_reviews;
+                if (!view) return;
+                view.startSession(reviewId || null);
+            },
+            revealReviewAnswer: () => {
+                views.saved_reviews?.revealAnswer();
+            },
+            rateSessionCard: (quality) => {
+                views.saved_reviews?.rateSessionCard(quality);
+            },
+            endReviewSession: () => {
+                views.saved_reviews?.endSession();
+            },
+            rateFlashcard: async (reviewId, cardIndex, quality) => {
+                try {
+                    const savedReviewData = window.appHandlers.savedReviewData || {};
+                    const reviewContent = savedReviewData[reviewId];
+                    if (!Array.isArray(reviewContent)) {
+                        alert('This flashcard deck is missing or unreadable. Reopen the Review Queue and try again.');
+                        return { ok: false, missing: true };
+                    }
+                    const card = reviewContent[cardIndex];
+                    if (!card || typeof card !== 'object' || Array.isArray(card)) {
+                        alert('This flashcard is unreadable and cannot be rated.');
+                        return { ok: false, missing: true };
+                    }
+                    const sm2Result = calculateSM2(card, quality);
+                    card.interval = sm2Result.interval;
+                    card.repetitions = sm2Result.repetitions;
+                    card.easeFactor = sm2Result.easeFactor;
+                    card.nextReview = sm2Result.nextReview;
+                    reviewContent[cardIndex] = card;
+                    await AppDB.update('reviews', reviewId, { content: reviewContent });
+                    return { ok: true, card: { ...card } };
+                } catch (e) {
+                    console.error('Error updating flashcard:', e);
+                    alert('Failed to save flashcard rating.');
+                    return { ok: false };
+                }
+            },
             saveCurrentReview: async () => {
                 const title = document.getElementById('save-review-title').value.trim();
                 if (!title) { alert('Please enter a title to save this review.'); return; }
