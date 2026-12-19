@@ -3130,7 +3130,7 @@ async ocrPdf(file, onProgress = () => {}) {
         // ============================================================
         const StudyEngine = {
             clamp(value, min = 0, max = 100) { return Math.max(min, Math.min(max, Number(value || 0))); },
-            async recordAttempt({ sourceType = 'study', subjectId = '', subjectName = 'General', topic = 'General', score = 0, detail = '' } = {}) {
+            async recordAttempt({ sourceType = 'study', subjectId = '', subjectName = 'General', topic = 'General', score = 0, detail = '', sourceId = '', durationSeconds = 0 } = {}) {
                 try {
                     await AppDB.add('study_attempts', {
                         sourceType,
@@ -3139,9 +3139,28 @@ async ocrPdf(file, onProgress = () => {}) {
                         topic: topic || 'General',
                         score: this.clamp(score),
                         detail: String(detail || '').slice(0, 1500),
+                        sourceId: sourceId || '',
+                        durationSeconds: Math.max(0, Math.round(Number(durationSeconds) || 0)),
                         created: serverTimestamp()
                     });
                 } catch (error) { console.warn('Study attempt was not recorded:', error); }
+            },
+            unifiedAttempts(attempts = [], advocacy = []) {
+                const recorded = Array.isArray(attempts) ? attempts.filter(item => item && typeof item === 'object') : [];
+                const recordedAdvocacyIds = new Set(recorded
+                    .filter(item => item.sourceType === 'advocacy' && item.sourceId)
+                    .map(item => String(item.sourceId)));
+                const legacyAdvocacy = (Array.isArray(advocacy) ? advocacy : [])
+                    .filter(item => item && item.status === 'completed' && Number.isFinite(Number(item.overallScore)) && !(item.id && recordedAdvocacyIds.has(String(item.id))))
+                    .map(item => ({
+                        id: item.id,
+                        subjectName: item.subjectName || 'General',
+                        topic: item.topic || item.title || 'Advocacy',
+                        score: Number(item.overallScore),
+                        sourceType: 'advocacy',
+                        created: item.completedAt || item.created || null
+                    }));
+                return [...recorded, ...legacyAdvocacy];
             },
             masteryFromAttempts(attempts = []) {
                 const groups = new Map();
@@ -3166,11 +3185,367 @@ async ocrPdf(file, onProgress = () => {}) {
                     AppDB.all('advocacy_sessions')
                 ]);
                 const dueCards = countDueSrsCards(reviews);
-                const advocacyAttempts = advocacy.filter(item => item.status === 'completed' && Number.isFinite(Number(item.overallScore))).map(item => ({
-                    subjectName: item.subjectName || 'General', topic: item.topic || item.title || 'Advocacy', score: Number(item.overallScore), sourceType: 'advocacy'
-                }));
-                const mastery = this.masteryFromAttempts([...attempts, ...advocacyAttempts]);
-                return { attempts, reviews, advocacy, dueCards, mastery };
+                const unifiedAttempts = this.unifiedAttempts(attempts, advocacy);
+                const mastery = this.masteryFromAttempts(unifiedAttempts);
+                return { attempts: unifiedAttempts, reviews, advocacy, dueCards, mastery };
+            }
+        };
+
+        const parseExamScore = (rawText, options = {}) => {
+            const defaultMax = Number(options.defaultMax) > 0 ? Number(options.defaultMax) : 100;
+            const plain = String(rawText ?? '')
+                .replace(/<br\s*\/?>/gi, '\n')
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/&nbsp;/gi, ' ')
+                .replace(/&amp;/gi, '&')
+                .replace(/&#39;|&apos;/gi, "'")
+                .replace(/&quot;/gi, '"')
+                .replace(/[–—]/g, '-')
+                .replace(/\*\*/g, '')
+                .replace(/`/g, '');
+            const toPercent = (score, max) => {
+                const num = Number(score);
+                const denom = Number(max);
+                if (!Number.isFinite(num) || !Number.isFinite(denom) || denom <= 0) return null;
+                const percent = (num / denom) * 100;
+                if (!Number.isFinite(percent)) return null;
+                return Math.max(0, Math.min(100, Math.round(percent)));
+            };
+            const explicitFraction = plain.match(/score\s*[:=]?\s*(\d{1,3}(?:\.\d+)?)\s*(?:\/|out\s+of)\s*(\d{1,3}(?:\.\d+)?)/i);
+            if (explicitFraction) {
+                const value = toPercent(explicitFraction[1], explicitFraction[2]);
+                if (value !== null) return value;
+            }
+            const explicitPercent = plain.match(/score\s*[:=]?\s*(\d{1,3}(?:\.\d+)?)\s*%/i) || plain.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+            if (explicitPercent) {
+                const value = Math.round(Number(explicitPercent[1]));
+                if (Number.isFinite(value)) return Math.max(0, Math.min(100, value));
+            }
+            const explicitScore = plain.match(/score\s*[:=]?\s*(\d{1,3}(?:\.\d+)?)/i);
+            if (explicitScore) {
+                const value = toPercent(explicitScore[1], defaultMax);
+                if (value !== null) return value;
+            }
+            const fallbackFraction = plain.match(/(\d{1,3}(?:\.\d+)?)\s*(?:\/|out\s+of)\s*(10|100)\b/i);
+            if (fallbackFraction) {
+                const value = toPercent(fallbackFraction[1], fallbackFraction[2]);
+                if (value !== null) return value;
+            }
+            return null;
+        };
+
+        const formatExamClock = (ms) => {
+            const totalSeconds = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = totalSeconds % 60;
+            if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+            return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        };
+
+        const examDefaultMinutes = (questionCount) => Math.min(240, Math.max(15, (Math.max(1, Number(questionCount) || 1)) * 15));
+
+        const examTimerBarHtml = (key, defaultMinutes = 45) => {
+            const safeKey = Security.escapeHTML(String(key));
+            const jsKey = String(key).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            const timer = ExamClock.get(key, defaultMinutes);
+            const minutes = Math.max(5, Number(timer.durationMinutes || defaultMinutes || 45));
+            let options = [15, 30, 45, 60, 75, 90, 120, 150, 180];
+            if (!options.includes(minutes)) options.push(minutes);
+            options.sort((a, b) => a - b);
+            const status = timer.status || 'idle';
+            const remaining = ExamClock.remainingMs(timer);
+            const isRunning = status === 'running';
+            const isPaused = status === 'paused';
+            const isExpired = status === 'expired';
+            const palette = isExpired
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : isRunning
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                    : isPaused
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-slate-50 border-slate-200 text-slate-700';
+            const statusLabel = isRunning ? 'Running' : isPaused ? 'Paused' : isExpired ? 'Time up' : 'Not started';
+            const expiredHint = key === 'bar_exam'
+                ? 'Start New Chat or reset the timer to continue.'
+                : 'Answers are locked. You can still check your answers and review suggested answers.';
+            return `<div data-exam-timer-bar="${safeKey}" data-exam-timer-default="${minutes}" class="${key === 'bar_exam' ? 'mb-0' : 'mb-4'} p-3 rounded-xl border ${palette}">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-[10px] font-black uppercase tracking-widest"><i class="fas fa-stopwatch mr-1"></i>Exam Timer</span>
+                        <span data-exam-clock="${safeKey}" class="font-mono text-lg font-black">${isExpired ? 'TIME UP' : formatExamClock(remaining)}</span>
+                        <span data-exam-status="${safeKey}" class="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/70 border border-current/20">${statusLabel}</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <select data-exam-duration="${safeKey}" onchange="window.appHandlers.setExamTimerDuration('${jsKey}', this.value)" ${isRunning || isPaused ? 'disabled' : ''} class="p-1.5 border border-slate-200 rounded-lg text-xs font-bold bg-white outline-none disabled:opacity-50">
+                            ${options.map(value => `<option value="${value}" ${value === minutes ? 'selected' : ''}>${value} min</option>`).join('')}
+                        </select>
+                        <button type="button" onclick="window.appHandlers.startExamTimer('${jsKey}')" ${isRunning ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-black bg-indigo-600 text-white hover:bg-indigo-700 transition disabled:opacity-40 disabled:cursor-not-allowed"><i class="fas fa-play mr-1"></i>${isPaused ? 'Resume' : 'Start'}</button>
+                        <button type="button" onclick="window.appHandlers.pauseExamTimer('${jsKey}')" ${isRunning ? '' : 'disabled'} class="px-2.5 py-1.5 rounded-lg text-xs font-black bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition disabled:opacity-40 disabled:cursor-not-allowed"><i class="fas fa-pause mr-1"></i>Pause</button>
+                        <button type="button" onclick="window.appHandlers.resetExamTimer('${jsKey}')" class="px-2.5 py-1.5 rounded-lg text-xs font-black bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition"><i class="fas fa-rotate-left mr-1"></i>Reset</button>
+                    </div>
+                </div>
+                ${isExpired ? `<p class="mt-2 text-xs font-bold"><i class="fas fa-lock mr-1"></i>Time's up! ${expiredHint}</p>` : ''}
+            </div>`;
+        };
+
+        const examScoreSummaryHtml = (scores = {}, totalQuestions = 0) => {
+            const entries = Object.entries(scores && typeof scores === 'object' ? scores : {})
+                .map(([index, value]) => [Number(index), Number(value)])
+                .filter(([index, value]) => Number.isInteger(index) && index >= 0 && Number.isFinite(value))
+                .sort((a, b) => a[0] - b[0]);
+            if (!entries.length) {
+                return `<div class="p-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-500">No checked answers yet. Each checked answer saves a score out of 100; your exam average appears here.</div>`;
+            }
+            const average = Math.round(entries.reduce((sum, [, value]) => sum + value, 0) / entries.length);
+            const chips = entries.map(([index, value]) => `<span class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 font-black">Q${index + 1}: ${value}%</span>`).join('');
+            return `<div class="p-3 rounded-xl border border-blue-200 bg-blue-50 text-blue-900">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-[10px] font-black uppercase tracking-widest">Checked Answer Scores</span>
+                    <span class="text-sm font-black">Average: ${average}% <span class="text-xs font-bold opacity-75">(${entries.length} of ${Number(totalQuestions) || entries.length} checked)</span></span>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-1.5 text-xs">${chips}</div>
+            </div>`;
+        };
+
+        const ExamClock = {
+            storeKey: 'lex_exam_timers_v1',
+            ticker: null,
+            loadAll() {
+                try {
+                    const parsed = JSON.parse(localStorage.getItem(this.storeKey) || '{}');
+                    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+                } catch (error) {
+                    console.warn('Could not read exam timers:', error);
+                    return {};
+                }
+            },
+            saveAll(map) {
+                try { localStorage.setItem(this.storeKey, JSON.stringify(map || {})); }
+                catch (error) { console.warn('Could not save exam timers:', error); }
+            },
+            normalize(timer) {
+                if (!timer || typeof timer !== 'object') return null;
+                const durationMinutes = Math.max(5, Math.max(0, Number(timer.durationMinutes) || 45));
+                const status = ['idle', 'running', 'paused', 'expired'].includes(timer.status) ? timer.status : 'idle';
+                const remainingMs = Math.max(0, Number(timer.remainingMs) || 0);
+                const deadline = Math.max(0, Number(timer.deadline) || 0);
+                const startedAt = Math.max(0, Number(timer.startedAt) || 0);
+                const elapsedBeforeMs = Math.max(0, Number(timer.elapsedBeforeMs) || 0);
+                const expiredAt = Math.max(0, Number(timer.expiredAt) || 0);
+                const normalized = { durationMinutes, status, remainingMs, deadline, startedAt, elapsedBeforeMs, expiredAt };
+                if (normalized.status === 'running' && normalized.deadline <= Date.now()) {
+                    normalized.status = 'expired';
+                    normalized.remainingMs = 0;
+                    normalized.expiredAt = normalized.expiredAt || Date.now();
+                    normalized.elapsedBeforeMs = Math.max(normalized.elapsedBeforeMs, (normalized.durationMinutes * 60 * 1000));
+                    normalized.deadline = 0;
+                    normalized.startedAt = 0;
+                }
+                return normalized;
+            },
+            get(key, defaultMinutes = 45) {
+                const map = this.loadAll();
+                const raw = map[key];
+                if (!raw) {
+                    const minutes = Math.max(5, Number(defaultMinutes) || 45);
+                    const initial = { durationMinutes: minutes, status: 'idle', remainingMs: minutes * 60 * 1000, deadline: 0, startedAt: 0, elapsedBeforeMs: 0, expiredAt: 0 };
+                    map[key] = initial;
+                    this.saveAll(map);
+                    return initial;
+                }
+                const timer = this.normalize(raw);
+                if (timer && timer.status !== raw.status) {
+                    map[key] = timer;
+                    this.saveAll(map);
+                    if (timer.status === 'expired') {
+                        refreshExamTimerUI(key);
+                        applyExamTimerLock(key);
+                    }
+                }
+                if (timer && timer.status === 'running') this.ensureTicker();
+                return timer;
+            },
+            peek(key) {
+                const map = this.loadAll();
+                return map[key] ? this.normalize(map[key]) : null;
+            },
+            set(key, timer) {
+                const map = this.loadAll();
+                map[key] = timer;
+                this.saveAll(map);
+            },
+            remove(key) {
+                const map = this.loadAll();
+                if (Object.prototype.hasOwnProperty.call(map, key)) {
+                    delete map[key];
+                    this.saveAll(map);
+                }
+                if (!Object.values(this.loadAll()).some(timer => this.normalize(timer)?.status === 'running')) this.stopTicker();
+            },
+            remainingMs(timer) {
+                if (!timer) return 0;
+                if (timer.status === 'running') return Math.max(0, Number(timer.deadline) - Date.now());
+                if (timer.status === 'expired') return 0;
+                return Math.max(0, Number(timer.remainingMs) || 0);
+            },
+            elapsedMs(timer) {
+                if (!timer) return 0;
+                const before = Math.max(0, Number(timer.elapsedBeforeMs) || 0);
+                if (timer.status === 'running') return before + Math.max(0, Date.now() - Number(timer.startedAt || Date.now()));
+                return before;
+            },
+            start(key, defaultMinutes = 45) {
+                const timer = this.get(key, defaultMinutes);
+                if (timer.status === 'running') return timer;
+                const now = Date.now();
+                const durationMinutes = Math.max(5, Number(timer.durationMinutes || defaultMinutes || 45));
+                let remaining = timer.status === 'paused' ? Math.max(0, Number(timer.remainingMs) || 0) : durationMinutes * 60 * 1000;
+                if (remaining <= 0) remaining = durationMinutes * 60 * 1000;
+                const next = {
+                    durationMinutes,
+                    status: 'running',
+                    remainingMs: 0,
+                    deadline: now + remaining,
+                    startedAt: now,
+                    elapsedBeforeMs: timer.status === 'paused' ? Math.max(0, Number(timer.elapsedBeforeMs) || 0) : Math.max(0, durationMinutes * 60 * 1000 - remaining),
+                    expiredAt: 0
+                };
+                this.set(key, next);
+                this.ensureTicker();
+                refreshExamTimerUI(key);
+                applyExamTimerLock(key);
+                return next;
+            },
+            pause(key) {
+                const timer = this.get(key, 45);
+                if (timer.status !== 'running') return timer;
+                const now = Date.now();
+                const remaining = Math.max(0, Number(timer.deadline) - now);
+                if (remaining <= 0) { this.expire(key); return this.get(key, timer.durationMinutes); }
+                const next = {
+                    ...timer,
+                    status: 'paused',
+                    remainingMs: remaining,
+                    deadline: 0,
+                    startedAt: 0,
+                    elapsedBeforeMs: Math.max(0, Number(timer.elapsedBeforeMs) || 0) + Math.max(0, now - Number(timer.startedAt || now))
+                };
+                this.set(key, next);
+                if (!Object.values(this.loadAll()).some(item => this.normalize(item)?.status === 'running')) this.stopTicker();
+                refreshExamTimerUI(key);
+                return next;
+            },
+            reset(key, defaultMinutes = 45) {
+                const existing = this.peek(key);
+                const durationMinutes = Math.max(5, Number(existing?.durationMinutes || defaultMinutes || 45));
+                const next = { durationMinutes, status: 'idle', remainingMs: durationMinutes * 60 * 1000, deadline: 0, startedAt: 0, elapsedBeforeMs: 0, expiredAt: 0 };
+                this.set(key, next);
+                if (!Object.values(this.loadAll()).some(item => this.normalize(item)?.status === 'running')) this.stopTicker();
+                refreshExamTimerUI(key, durationMinutes);
+                applyExamTimerLock(key);
+                return next;
+            },
+            setDuration(key, value, defaultMinutes = 45) {
+                const timer = this.get(key, defaultMinutes);
+                if (timer.status === 'running' || timer.status === 'paused') return timer;
+                const minutes = Math.max(5, Math.min(600, Math.round(Number(value) || timer.durationMinutes || defaultMinutes || 45)));
+                const next = { ...timer, durationMinutes: minutes };
+                if (timer.status === 'idle') next.remainingMs = minutes * 60 * 1000;
+                this.set(key, next);
+                refreshExamTimerUI(key, minutes);
+                return next;
+            },
+            expire(key) {
+                const timer = this.get(key, 45);
+                if (timer.status === 'expired') {
+                    applyExamTimerLock(key);
+                    if (!Object.values(this.loadAll()).some(item => this.normalize(item)?.status === 'running')) this.stopTicker();
+                    return timer;
+                }
+                const now = Date.now();
+                const elapsed = Math.max(0, Number(timer.elapsedBeforeMs) || 0) + (timer.status === 'running' ? Math.max(0, now - Number(timer.startedAt || now)) : 0);
+                const next = {
+                    ...timer,
+                    status: 'expired',
+                    remainingMs: 0,
+                    deadline: 0,
+                    startedAt: 0,
+                    elapsedBeforeMs: Math.max(elapsed, timer.durationMinutes * 60 * 1000 - timer.remainingMs, elapsed),
+                    expiredAt: now
+                };
+                this.set(key, next);
+                refreshExamTimerUI(key);
+                applyExamTimerLock(key);
+                if (!Object.values(this.loadAll()).some(item => this.normalize(item)?.status === 'running')) this.stopTicker();
+                return next;
+            },
+            ensureTicker() {
+                if (this.ticker) return;
+                this.ticker = setInterval(() => this.tick(), 300);
+            },
+            stopTicker() {
+                if (!this.ticker) return;
+                clearInterval(this.ticker);
+                this.ticker = null;
+            },
+            tick() {
+                const map = this.loadAll();
+                let hasRunning = false;
+                const now = Date.now();
+                Object.keys(map).forEach(key => {
+                    const raw = map[key];
+                    if (!raw || raw.status !== 'running') return;
+                    const deadline = Number(raw.deadline) || 0;
+                    if (deadline <= now) {
+                        this.expire(key);
+                    } else {
+                        hasRunning = true;
+                        const remaining = deadline - now;
+                        document.querySelectorAll('[data-exam-clock]').forEach(clock => {
+                            if (clock.dataset.examClock === key) clock.textContent = formatExamClock(remaining);
+                        });
+                    }
+                });
+                if (!hasRunning && !Object.values(this.loadAll()).some(item => item?.status === 'running')) this.stopTicker();
+            }
+        };
+
+        const refreshExamTimerUI = (key, fallbackMinutes = 45) => {
+            document.querySelectorAll('[data-exam-timer-bar]').forEach(bar => {
+                if (bar.dataset.examTimerBar !== key) return;
+                const defaultMinutes = Number(bar.dataset.examTimerDefault || fallbackMinutes || 45);
+                bar.outerHTML = examTimerBarHtml(key, defaultMinutes);
+            });
+        };
+
+        const applyExamTimerLock = (key, root = document) => {
+            const timer = ExamClock.peek(key);
+            const locked = !!timer && timer.status === 'expired';
+            const scopes = root.matches && root.matches(`[data-exam-scope]`) ? [root] : [];
+            if (root.querySelectorAll) scopes.push(...root.querySelectorAll('[data-exam-scope]'));
+            scopes.forEach(scope => {
+                if (scope.dataset.examScope !== key) return;
+                scope.querySelectorAll('textarea[id^="live-exam-answer-"], textarea[id^="saved-exam-answer-"]').forEach(area => {
+                    area.disabled = locked;
+                    area.classList.toggle('opacity-60', locked);
+                    area.classList.toggle('cursor-not-allowed', locked);
+                });
+            });
+            if (key === 'bar_exam') {
+                const input = document.getElementById('bar-exam-input');
+                const send = document.getElementById('bar-exam-send');
+                const busy = !!window.appHandlers.barExamBusy;
+                if (input) {
+                    input.disabled = locked;
+                    input.placeholder = locked ? 'Time is up — start a new chat or reset the timer to continue.' : 'Type your answer or reply here...';
+                    input.classList.toggle('opacity-60', locked);
+                }
+                if (send) {
+                    send.disabled = locked || busy;
+                    send.classList.toggle('opacity-50', locked || busy);
+                    send.classList.toggle('cursor-not-allowed', locked || busy);
+                }
             }
         };
 
@@ -3821,7 +4196,7 @@ async ocrPdf(file, onProgress = () => {}) {
 
         // --- View Classes ---
        class DashboardView {
-            constructor() { this.unsubscribeReminders = null; this.unsubscribeSchedule = null; this.unsubscribePomoStats = null; this.unsubscribeReviewQueue = null; this.unsubscribeWeakness = null; this.clockInterval = null; this.classes = []; this.dueReviewCount = 0; this.weakPracticeCount = 0; }
+            constructor() { this.unsubscribeReminders = null; this.unsubscribeSchedule = null; this.unsubscribePomoStats = null; this.unsubscribeReviewQueue = null; this.unsubscribeWeakness = null; this.unsubscribeWeaknessAttempts = null; this.clockInterval = null; this.classes = []; this.dueReviewCount = 0; this.weakPracticeCount = 0; this.weakAttempts = []; this.weakAdvocacy = []; }
             render() {
                 const verse = Utils.getDailyVerse();
               return `<div class="max-w-6xl mx-auto pb-24"><div class="grid grid-cols-1 lg:grid-cols-3 gap-6"><div class="lg:col-span-2 space-y-6"><div class="bg-gradient-to-r from-blue-800 to-slate-900 rounded-2xl p-8 text-white shadow-lg relative overflow-hidden"><i class="fas fa-balance-scale text-white opacity-5 text-9xl absolute -right-10 -bottom-10"></i><h3 class="text-2xl font-bold serif-text mb-2 relative z-10">Welcome back, Counsel.</h3><p class="text-blue-200 mb-6 relative z-10">Your journey to the Bar continues today.</p><div class="bg-white/10 p-4 rounded-lg border border-white/10 backdrop-blur-sm relative z-10"><p class="serif-text italic text-lg mb-2">"${verse.text}"</p><p class="text-sm text-amber-400 font-bold text-right">— ${verse.ref}</p></div></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col h-full"><div class="flex items-center justify-between mb-4"><h4 class="font-bold text-slate-700"><i class="fas fa-calendar-week text-blue-600 mr-2"></i> Schedule</h4><div class="flex gap-2"><button onclick="window.appHandlers.openAlarmSettings()" class="text-xs bg-amber-100 text-amber-700 px-3 py-1 rounded hover:bg-amber-200 transition font-bold" title="Alarm settings"><i class="fas fa-bell"></i></button><button onclick="window.appHandlers.addClass()" class="text-xs bg-blue-100 text-blue-700 px-3 py-1 rounded hover:bg-blue-200 transition font-bold"><i class="fas fa-plus"></i></button></div></div><div id="dashboard-schedule-list" class="space-y-3 flex-1 overflow-y-auto max-h-[250px] pr-2"><div class="text-center py-8 text-slate-400 text-sm"><div class="loader mx-auto mb-2"></div>Loading...</div></div></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-center items-center h-full"><div class="w-full flex items-center justify-between mb-2"><h4 class="font-bold text-slate-700"><i class="fas fa-stopwatch text-amber-500 mr-2"></i> Study Tracker</h4><button onclick="window.appHandlers.startBarExam()" class="text-xs bg-purple-100 text-purple-700 px-3 py-1 rounded hover:bg-purple-200 transition font-bold" title="Bar Exam Practice"><i class="fas fa-gavel"></i></button></div><div class="text-center mt-4"><span id="dash-study-time" class="text-5xl font-bold text-slate-800 font-mono">0<span class="text-2xl text-slate-400">h</span> 0<span class="text-2xl text-slate-400">m</span></span><p id="dash-study-sessions" class="text-sm font-medium text-blue-600 mt-3 bg-blue-50 px-4 py-1.5 rounded-full inline-block">0 Focus Sessions Logged</p><p class="text-xs text-slate-400 mt-4 leading-relaxed max-w-[200px] mx-auto">Use the floating timer in the bottom right to track your deep work.</p></div></div></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100"><div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4"><div><h4 class="font-bold text-slate-700"><i class="fas fa-brain text-emerald-600 mr-2"></i>Smart Review Queue</h4><p class="text-xs text-slate-400 mt-1">Due flashcards and weak practice signals are surfaced automatically.</p></div><button onclick="window.appHandlers.navigate('study_lab')" class="text-xs bg-emerald-50 text-emerald-700 px-3 py-2 rounded-lg hover:bg-emerald-100 font-bold">Open Study Lab <i class="fas fa-arrow-right ml-1"></i></button></div><div id="dash-smart-review" class="grid grid-cols-1 sm:grid-cols-2 gap-3"><div class="text-sm text-slate-400">Loading review priorities…</div></div></div></div><div class="lg:col-span-1"><div class="bg-white rounded-xl shadow-sm border border-slate-100 h-full flex flex-col"><div class="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50 rounded-t-xl"><h4 class="font-bold text-slate-700"><i class="fas fa-tasks text-amber-500 mr-2"></i> Reminders</h4><button onclick="window.appHandlers.addReminder()" class="text-xs bg-amber-100 text-amber-700 px-3 py-1.5 rounded-lg hover:bg-amber-200 transition font-bold"><i class="fas fa-plus mr-1"></i> Add Task</button></div><div id="reminder-list" class="flex-1 overflow-y-auto p-4 space-y-3 max-h-[600px]"></div></div></div></div></div>`;
@@ -3899,11 +4274,17 @@ async ocrPdf(file, onProgress = () => {}) {
                 const renderSmartReview = () => {
                     const box = document.getElementById('dash-smart-review'); if (!box) return;
                     const due = Number(this.dueReviewCount || 0), weak = Number(this.weakPracticeCount || 0);
-                    if (!due && !weak) { box.innerHTML = `<div class="sm:col-span-2 p-4 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-800 text-sm"><i class="fas fa-circle-check mr-2"></i><b>You are caught up.</b> No due flashcards or low-score advocacy sessions are currently flagged.</div>`; return; }
-                    box.innerHTML = `<button onclick="window.appHandlers.navigate('saved_reviews')" class="text-left p-4 rounded-xl border border-amber-200 bg-amber-50 hover:shadow-sm transition"><p class="text-[10px] uppercase tracking-widest font-black text-amber-700">Spaced Repetition</p><p class="text-2xl font-black text-slate-800 mt-1">${due}</p><p class="text-xs text-slate-500 mt-1">flashcard${due===1?'':'s'} due now</p></button><button onclick="window.appHandlers.navigate('advocacy_lab')" class="text-left p-4 rounded-xl border border-rose-200 bg-rose-50 hover:shadow-sm transition"><p class="text-[10px] uppercase tracking-widest font-black text-rose-700">Weakness Signal</p><p class="text-2xl font-black text-slate-800 mt-1">${weak}</p><p class="text-xs text-slate-500 mt-1">completed practice${weak===1?'':'s'} below 75%</p></button>`;
+                    if (!due && !weak) { box.innerHTML = `<div class="sm:col-span-2 p-4 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-800 text-sm"><i class="fas fa-circle-check mr-2"></i><b>You are caught up.</b> No due flashcards or low-score practice attempts are currently flagged.</div>`; return; }
+                    box.innerHTML = `<button onclick="window.appHandlers.navigate('saved_reviews')" class="text-left p-4 rounded-xl border border-amber-200 bg-amber-50 hover:shadow-sm transition"><p class="text-[10px] uppercase tracking-widest font-black text-amber-700">Spaced Repetition</p><p class="text-2xl font-black text-slate-800 mt-1">${due}</p><p class="text-xs text-slate-500 mt-1">flashcard${due===1?'':'s'} due now</p></button><button onclick="window.appHandlers.navigate('adaptive_study')" class="text-left p-4 rounded-xl border border-rose-200 bg-rose-50 hover:shadow-sm transition"><p class="text-[10px] uppercase tracking-widest font-black text-rose-700">Weakness Signal</p><p class="text-2xl font-black text-slate-800 mt-1">${weak}</p><p class="text-xs text-slate-500 mt-1">practice attempt${weak===1?'':'s'} below 75%</p></button>`;
                 };
                 this.unsubscribeReviewQueue = AppDB.subscribe('reviews', snapshot => { const reviews=[]; snapshot.forEach(record=>reviews.push(record.data()||{})); this.dueReviewCount=countDueSrsCards(reviews); renderSmartReview(); });
-                this.unsubscribeWeakness = AppDB.subscribe('advocacy_sessions', snapshot => { let weak=0; snapshot.forEach(record=>{ const data=record.data(); if(data.status==='completed'&&Number.isFinite(Number(data.overallScore))&&Number(data.overallScore)<75) weak+=1; }); this.weakPracticeCount=weak; renderSmartReview(); });
+                const updateWeaknessSignal = () => {
+                    const unified = StudyEngine.unifiedAttempts(this.weakAttempts, this.weakAdvocacy);
+                    this.weakPracticeCount = unified.filter(item => Number.isFinite(Number(item.score)) && Number(item.score) < 75).length;
+                    renderSmartReview();
+                };
+                this.unsubscribeWeaknessAttempts = AppDB.subscribe('study_attempts', snapshot => { this.weakAttempts = []; snapshot.forEach(record => this.weakAttempts.push({ id: record.id, ...record.data() })); updateWeaknessSignal(); });
+                this.unsubscribeWeakness = AppDB.subscribe('advocacy_sessions', snapshot => { this.weakAdvocacy = []; snapshot.forEach(record => this.weakAdvocacy.push({ id: record.id, ...record.data() })); updateWeaknessSignal(); });
             }
             destroy() { if (this.clockInterval) { clearInterval(this.clockInterval); this.clockInterval = null; } }
         }
@@ -5291,6 +5672,7 @@ const cleanAiJsonResponse = (text) => {
                     this.reviews.sort((a, b) => String(a?.title || '').toLowerCase().localeCompare(String(b?.title || '').toLowerCase()));
                     window.appHandlers.savedExamData = {};
                     window.appHandlers.savedReviewData = {};
+                    window.appHandlers.savedReviewMeta = {};
                     this.renderQueue();
                 });
                 if (this.session) this.renderSession();
@@ -5363,7 +5745,10 @@ const cleanAiJsonResponse = (text) => {
                 visible.forEach(data => {
                     try {
                         const row = this.buildReviewRow(data);
-                        if (row) list.appendChild(row);
+                        if (row) {
+                            list.appendChild(row);
+                            if (row.dataset && row.dataset.examScope) applyExamTimerLock(row.dataset.examScope, row);
+                        }
                     } catch (error) {
                         console.warn('Could not render saved review:', data && data.id, error);
                         const fallback = document.createElement('div');
@@ -5422,12 +5807,18 @@ const cleanAiJsonResponse = (text) => {
                 } else {
                     const reviewItems = content || [];
                     window.appHandlers.savedExamData[id] = reviewItems;
+                    window.appHandlers.savedReviewMeta = window.appHandlers.savedReviewMeta || {};
+                    window.appHandlers.savedReviewMeta[id] = { title: data.title || '', subjectName: data.subjectName || data.subject || '' };
                     const savedExamRecord = SavedExamAnswerStore.load(id);
                     const savedExamAnswers = savedExamRecord.answers || {};
                     const savedExamFeedback = savedExamRecord.feedback || {};
+                    const savedExamKey = 'saved:' + id;
+                    const validSavedQuestions = reviewItems.filter(c => c && typeof c === 'object').length;
+                    row.dataset.examScope = savedExamKey;
                     if (!content) {
                         contentHtml = `<p class="text-sm text-red-600">This saved mock exam has an unreadable format and could not be opened.</p>`;
                     } else {
+                        contentHtml = `${examTimerBarHtml(savedExamKey, examDefaultMinutes(validSavedQuestions))}<div id="exam-score-summary-${safeId}" class="mb-6">${examScoreSummaryHtml(savedExamRecord.scores || {}, validSavedQuestions)}</div>`;
                         reviewItems.forEach((c, i) => {
                             if (!c || typeof c !== 'object') {
                                 contentHtml += `<div class="mb-6 p-5 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">Question ${i + 1} is unreadable and was skipped safely.</div>`;
@@ -6375,23 +6766,53 @@ const cleanAiJsonResponse = (text) => {
             }
             startPracticeTimer(minutes) {
                 if (this.practiceTimer) clearInterval(this.practiceTimer);
-                let seconds = Math.max(1, Number(minutes || 10)) * 60;
+                this.practiceTimer = null;
+                const totalSeconds = Math.max(1, Math.round(Number(minutes || 10) * 60));
                 const display = document.getElementById('adv-practice-timer');
                 if (!display) return;
-                display.classList.remove('hidden');
+                display.classList.remove('hidden', 'bg-red-50', 'text-red-700', 'border-red-200');
+                const practice = this.activePractice;
+                if (!practice) return;
+                practice.timerStartedAt = Date.now();
+                practice.timerDurationSeconds = totalSeconds;
+                practice.timerDeadline = practice.timerStartedAt + totalSeconds * 1000;
+                practice.timerExpired = false;
+                practice.timerEndedAt = 0;
                 const update = () => {
+                    const remainingMs = Math.max(0, Number(practice.timerDeadline) - Date.now());
+                    const seconds = Math.ceil(remainingMs / 1000);
                     display.innerText = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-                    if (seconds <= 0) {
+                    if (remainingMs <= 0) {
                         clearInterval(this.practiceTimer);
                         this.practiceTimer = null;
                         display.innerText = 'TIME';
                         display.classList.add('bg-red-50', 'text-red-700', 'border-red-200');
-                        return;
+                        if (!practice.timerExpired) {
+                            practice.timerExpired = true;
+                            practice.timerEndedAt = Date.now();
+                            this.handlePracticeTimeUp();
+                        }
                     }
-                    seconds -= 1;
                 };
                 update();
-                this.practiceTimer = setInterval(update, 1000);
+                if (!practice || !practice.timerExpired) this.practiceTimer = setInterval(update, 300);
+            }
+            handlePracticeTimeUp() {
+                const practice = this.activePractice;
+                if (!practice) return;
+                const rawAnswer = typeof window.appHandlers.collectAdvocacyAnswer === 'function' ? window.appHandlers.collectAdvocacyAnswer() : '';
+                const hasAnswer = String(rawAnswer || '').replace(/(ANSWER|LEGAL BASIS|APPLICATION|CONCLUSION):/g, '').trim().length >= 15;
+                const feedbackEl = document.getElementById('adv-feedback');
+                if (hasAnswer) {
+                    if (feedbackEl) {
+                        feedbackEl.classList.remove('hidden');
+                        feedbackEl.innerHTML = '<div class="p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm font-bold text-amber-900"><i class="fas fa-hourglass-end mr-1"></i> Time is up — submitting your current answer for evaluation...</div>';
+                    }
+                    window.appHandlers.evaluateAdvocacyPractice();
+                } else if (feedbackEl) {
+                    feedbackEl.classList.remove('hidden');
+                    feedbackEl.innerHTML = '<div class="p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900"><i class="fas fa-hourglass-end mr-1"></i> <b>Time is up.</b> No answer was submitted because your response is empty or too short. You can still continue and evaluate manually.</div>';
+                }
             }
         }
 
@@ -7071,6 +7492,23 @@ const cleanAiJsonResponse = (text) => {
             } catch (error) { console.warn('Could not persist exam feedback:', error); }
         };
 
+        const persistExamScore = (docId, index, score) => {
+            try {
+                if (docId === null || docId === undefined) {
+                    const draft = ReviewDraftStore.load();
+                    if (!draft) return;
+                    draft.scores = draft.scores || {};
+                    draft.scores[index] = score;
+                    ReviewDraftStore.save(draft);
+                } else {
+                    const record = SavedExamAnswerStore.load(docId);
+                    record.scores = record.scores || {};
+                    record.scores[index] = score;
+                    SavedExamAnswerStore.save(docId, record);
+                }
+            } catch (error) { console.warn('Could not persist exam score:', error); }
+        };
+
         const renderReviewOutput = (output, review, draft) => {
             if (!output || !review || !Array.isArray(review.content)) return;
             const mode = review.mode;
@@ -7126,11 +7564,15 @@ const cleanAiJsonResponse = (text) => {
                     </h3>`;
                 const paper = document.createElement('div');
                 paper.className = "bg-white p-8 rounded shadow-md border border-slate-300 min-h-[500px] serif-text mb-8";
+                paper.dataset.examScope = 'live';
+                const liveExamMinutes = examDefaultMinutes(parsedData.length);
                 let html = `
                     <div class="text-center border-b-2 border-black pb-4 mb-8">
                         <h2 class="text-2xl font-bold uppercase tracking-widest">Mock Bar Examination</h2>
                         <p class="italic text-slate-600 mt-1">Focus: Issue Spotting & Application</p>
-                    </div>`;
+                    </div>
+                    ${examTimerBarHtml('live', liveExamMinutes)}
+                    <div id="exam-score-summary-live" class="mb-6">${examScoreSummaryHtml(draft?.scores || {}, parsedData.length)}</div>`;
                 parsedData.forEach((item, i) => {
                     const savedAnswer = typeof draftAnswers[i] === 'string' ? draftAnswers[i] : '';
                     const savedFeedback = draftFeedback[i] ? buildReviewFeedbackHtml(draftFeedback[i]) : '';
@@ -7159,6 +7601,7 @@ const cleanAiJsonResponse = (text) => {
                 });
                 paper.innerHTML = html;
                 output.appendChild(paper);
+                applyExamTimerLock('live', paper);
                 paper.querySelectorAll('textarea[id^="live-exam-answer-"]').forEach(area => {
                     area.addEventListener('input', () => {
                         const activeDraft = ReviewDraftStore.load();
@@ -7223,7 +7666,7 @@ Evaluate my response strictly against the ALAC framework:
 -  C - Conclusion: Did I provide a clean, 1-sentence wrap-up that answers the prompt directly?
 
 4. FEEDBACK OUTPUT FORMAT:
-- 📊 Score: Give a rating out of 10 points based on Bar standards.
+- 📊 Score: Give a rating out of 10 points based on Bar standards. Always finish your evaluation with a final line in exactly this format: SCORE: X/10 (where X is the score from 0 to 10).
 - 🔍 Breakdown per ALAC Element: Highlight what I did right, what I missed, and how to fix it.
 - 🏆 Model Answer: Provide the "Gold Standard" answer to the problem formatted in textbook ALAC style.
 - 🚀 Next Step: Ask if I am ready for the next question or if I want to revise my answer for another attempt.`;
@@ -7244,6 +7687,17 @@ Evaluate my response strictly against the ALAC framework:
                 const compact = items.length > 41 ? [items[0], ...items.slice(-40)] : items;
                 localStorage.setItem('lex_bar_exam_history_v1', JSON.stringify(compact));
             } catch (error) { console.warn('Could not persist Bar Examiner history:', error); }
+        };
+        const loadBarExamSubject = () => {
+            try { return localStorage.getItem('lex_bar_exam_subject_v1') || ''; }
+            catch (error) { return ''; }
+        };
+        const persistBarExamSubject = (value) => {
+            try {
+                const subject = String(value || '').trim();
+                if (subject) localStorage.setItem('lex_bar_exam_subject_v1', subject);
+                else localStorage.removeItem('lex_bar_exam_subject_v1');
+            } catch (error) { console.warn('Could not persist Bar Examiner subject:', error); }
         };
 
          const sanitizeEditorContent = (html) => {
@@ -7318,7 +7772,7 @@ Evaluate my response strictly against the ALAC framework:
             // ========================================================
             // V5 — ADAPTIVE STUDY
             // ========================================================
-            renderAdaptiveStudy: () => { const v=views.adaptive_study;if(!v)return;const attempts=[...(v.data.attempts||[]),...(v.data.advocacy||[]).filter(x=>x.status==='completed'&&Number.isFinite(Number(x.overallScore))).map(x=>({subjectName:x.subjectName||'General',topic:x.topic||x.title||'Advocacy',score:Number(x.overallScore),sourceType:'advocacy'}))],mastery=StudyEngine.masteryFromAttempts(attempts),now=Date.now();let due=countDueSrsCards(v.data.reviews||[],now);const avg=mastery.length?Math.round(mastery.reduce((a,b)=>a+b.score,0)/mastery.length):0;const weak=mastery.filter(m=>m.score<70);const summary=document.getElementById('adaptive-summary');if(summary)summary.innerHTML=`<div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Overall Mastery</p><p class="text-3xl font-black text-slate-800 mt-2">${avg}%</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Due Flashcards</p><p class="text-3xl font-black text-amber-600 mt-2">${due}</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Weak Topics</p><p class="text-3xl font-black text-rose-600 mt-2">${weak.length}</p></div>`;const q=document.getElementById('adaptive-queue');if(q){const actions=[];if(due)actions.push(`<button onclick="window.appHandlers.navigate('saved_reviews')" class="w-full text-left p-4 rounded-xl bg-amber-50 border border-amber-200"><b>Review ${due} due flashcard${due===1?'':'s'}</b><p class="text-xs text-slate-500 mt-1">Protect recall before adding new material.</p></button>`);weak.slice(0,5).forEach(m=>actions.push(`<button onclick="window.appHandlers.openAdaptivePractice('${Security.escapeHTML(m.subjectName).replace(/'/g,"\\'")}', '${Security.escapeHTML(m.topic).replace(/'/g,"\\'")}')" class="w-full text-left p-4 rounded-xl bg-rose-50 border border-rose-200"><b>${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</b><p class="text-xs text-rose-700 mt-1">Mastery ${m.score}% • practice recommended</p></button>`));if(!actions.length)actions.push('<div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm"><b>No urgent weakness detected.</b> Continue your syllabus or create a new practice set.</div>');q.innerHTML=actions.join('');}const box=document.getElementById('adaptive-mastery');if(box){box.innerHTML=mastery.length?mastery.slice(0,15).map(m=>`<div><div class="flex justify-between gap-3 text-xs"><span class="font-bold text-slate-700">${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</span><span class="font-black ${m.score<60?'text-rose-600':m.score<80?'text-amber-600':'text-emerald-600'}">${m.score}%</span></div><div class="mastery-meter mt-1"><span style="width:${m.score}%"></span></div><p class="text-[10px] text-slate-400 mt-1">${m.attempts} recorded attempt${m.attempts===1?'':'s'}</p></div>`).join(''):'<p class="text-sm text-slate-400">Complete a Codal exam, mock exam, case recitation, or Advocacy Lab practice to begin building mastery.</p>'; } },
+            renderAdaptiveStudy: () => { const v=views.adaptive_study;if(!v)return;const attempts=StudyEngine.unifiedAttempts(v.data.attempts||[],v.data.advocacy||[]),mastery=StudyEngine.masteryFromAttempts(attempts),now=Date.now();let due=countDueSrsCards(v.data.reviews||[],now);const avg=mastery.length?Math.round(mastery.reduce((a,b)=>a+b.score,0)/mastery.length):0;const weak=mastery.filter(m=>m.score<70);const summary=document.getElementById('adaptive-summary');if(summary)summary.innerHTML=`<div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Overall Mastery</p><p class="text-3xl font-black text-slate-800 mt-2">${avg}%</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Due Flashcards</p><p class="text-3xl font-black text-amber-600 mt-2">${due}</p></div><div class="bg-white border rounded-xl p-5"><p class="text-xs font-black uppercase text-slate-400">Weak Topics</p><p class="text-3xl font-black text-rose-600 mt-2">${weak.length}</p></div>`;const q=document.getElementById('adaptive-queue');if(q){const actions=[];if(due)actions.push(`<button onclick="window.appHandlers.navigate('saved_reviews')" class="w-full text-left p-4 rounded-xl bg-amber-50 border border-amber-200"><b>Review ${due} due flashcard${due===1?'':'s'}</b><p class="text-xs text-slate-500 mt-1">Protect recall before adding new material.</p></button>`);weak.slice(0,5).forEach(m=>actions.push(`<button onclick="window.appHandlers.openAdaptivePractice('${Security.escapeHTML(m.subjectName).replace(/'/g,"\\'")}', '${Security.escapeHTML(m.topic).replace(/'/g,"\\'")}')" class="w-full text-left p-4 rounded-xl bg-rose-50 border border-rose-200"><b>${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</b><p class="text-xs text-rose-700 mt-1">Mastery ${m.score}% • practice recommended</p></button>`));if(!actions.length)actions.push('<div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm"><b>No urgent weakness detected.</b> Continue your syllabus or create a new practice set.</div>');q.innerHTML=actions.join('');}const box=document.getElementById('adaptive-mastery');if(box){box.innerHTML=mastery.length?mastery.slice(0,15).map(m=>`<div><div class="flex justify-between gap-3 text-xs"><span class="font-bold text-slate-700">${Security.escapeHTML(m.subjectName)} — ${Security.escapeHTML(m.topic)}</span><span class="font-black ${m.score<60?'text-rose-600':m.score<80?'text-amber-600':'text-emerald-600'}">${m.score}%</span></div><div class="mastery-meter mt-1"><span style="width:${m.score}%"></span></div><p class="text-[10px] text-slate-400 mt-1">${m.attempts} recorded attempt${m.attempts===1?'':'s'}</p></div>`).join(''):'<p class="text-sm text-slate-400">Complete a Codal exam, mock exam, case recitation, or Advocacy Lab practice to begin building mastery.</p>'; } },
             openAdaptivePractice: (subject,topic) => { window.appHandlers.navigate('codal_trainer');setTimeout(()=>{const s=document.getElementById('codal-subject'),t=document.getElementById('codal-topic');if(s){const opt=[...s.options].find(o=>o.value===subject||o.text===subject);if(opt)s.value=opt.value;}if(t)t.value=topic;window.appHandlers.setCodalCommand('recite');},100); },
 
             // ========================================================
@@ -10244,6 +10698,8 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             evaluateAdvocacyPractice: async () => {
                 const practice = views.advocacy_lab.activePractice;
                 if (!practice) return;
+                const view = views.advocacy_lab;
+                if (view.evaluationInProgress) return;
                 const answer = window.appHandlers.collectAdvocacyAnswer();
                 if (!answer || answer.replace(/(ANSWER|LEGAL BASIS|APPLICATION|CONCLUSION):/g, '').trim().length < 15) {
                     alert('Complete your answer or transcript before evaluation.');
@@ -10253,6 +10709,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                 const apiKey = document.getElementById('advocacy-api-key')?.value.trim();
                 const button = document.getElementById('adv-evaluate-btn');
                 const feedbackEl = document.getElementById('adv-feedback');
+                view.evaluationInProgress = true;
                 button.disabled = true;
                 button.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Evaluating...';
                 feedbackEl.classList.remove('hidden');
@@ -10280,16 +10737,32 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     const completedDate = AdvocacyUtils.localDateKey();
                     const speakingSeconds = views.advocacy_lab.speakingStartedAt ? Math.max(1, Math.round((Date.now() - views.advocacy_lab.speakingStartedAt) / 1000)) : null;
                     const wordsPerMinute = speakingSeconds ? Math.round((Number(evaluation.wordCount || 0) / speakingSeconds) * 60) : null;
-                    await AppDB.add('advocacy_sessions', { ...practice, question, answer, subjectId, subjectName, topic, scores: evaluation.scores || {}, overallScore: evaluation.overall, feedback: evaluation.overallFeedback || '', strengths: evaluation.strengths || [], improvements: evaluation.improvements || [], correctedAnswer: evaluation.correctedAnswer || '', wordCount: evaluation.wordCount || 0, fillerWordCount: evaluation.fillerWordCount || 0, speakingSeconds, wordsPerMinute, status: 'completed', completedDate, completedAt: serverTimestamp(), created: serverTimestamp() });
+                    const timerDurationSeconds = Math.max(1, Number(practice.timerDurationSeconds || (Number(practice.durationMinutes) || 10) * 60));
+                    const timerStartedAt = Number(practice.timerStartedAt || practice.startedAtMillis || Date.now());
+                    const timerExpired = !!practice.timerExpired;
+                    const rawElapsedSeconds = Math.max(1, Math.round((Date.now() - timerStartedAt) / 1000));
+                    const elapsedSeconds = timerExpired ? Math.min(timerDurationSeconds, rawElapsedSeconds) : rawElapsedSeconds;
+                    const sessionRef = await AppDB.add('advocacy_sessions', { ...practice, question, answer, subjectId, subjectName, topic, scores: evaluation.scores || {}, overallScore: evaluation.overall, feedback: evaluation.overallFeedback || '', strengths: evaluation.strengths || [], improvements: evaluation.improvements || [], correctedAnswer: evaluation.correctedAnswer || '', wordCount: evaluation.wordCount || 0, fillerWordCount: evaluation.fillerWordCount || 0, speakingSeconds, wordsPerMinute, timerDurationSeconds, elapsedSeconds, timerExpired, status: 'completed', completedDate, completedAt: serverTimestamp(), created: serverTimestamp() });
+                    await StudyEngine.recordAttempt({
+                        sourceType: 'advocacy',
+                        subjectId,
+                        subjectName,
+                        topic: topic || 'Advocacy',
+                        score: evaluation.overall,
+                        detail: `Advocacy Lab • ${practice.title || practice.practiceType || 'Practice'}${timerExpired ? ' • time expired' : ''} • ${formatExamClock(elapsedSeconds * 1000)} used`,
+                        sourceId: sessionRef?.id || '',
+                        durationSeconds: elapsedSeconds
+                    });
                     if (practice.draftId) {
                             try { await AppDB.delete('advocacy_sessions', practice.draftId); } catch(e) {}
                         }
                     if (views.advocacy_lab.practiceTimer) clearInterval(views.advocacy_lab.practiceTimer);
                     const scoreCards = Object.entries(evaluation.scores || {}).map(([key, value]) => `<div class="bg-white border border-slate-200 rounded-lg p-3"><p class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">${Security.escapeHTML(key.replace(/([A-Z])/g, ' $1'))}</p><p class="text-xl font-bold text-indigo-700 mt-1">${Number(value)}/5</p></div>`).join('');
-                    feedbackEl.innerHTML = `<div class="mt-6 bg-indigo-50 border border-indigo-200 rounded-xl p-5"><div class="flex items-center justify-between gap-4 mb-4"><div><p class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Evaluation Result</p><h5 class="text-xl font-bold text-slate-800 mt-1">Overall Score: ${evaluation.overall}%</h5></div>${wordsPerMinute ? `<div class="text-right"><p class="text-xs text-slate-500">Speaking pace</p><p class="font-bold text-indigo-700">${wordsPerMinute} WPM</p></div>` : ''}</div><div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">${scoreCards}</div><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div class="bg-white rounded-lg border border-green-100 p-4"><h6 class="font-bold text-green-700 text-sm mb-2"><i class="fas fa-check-circle mr-1"></i>Strengths</h6><ul class="list-disc pl-5 text-sm text-slate-700 space-y-1">${(evaluation.strengths || []).map(item => `<li>${Security.escapeHTML(item)}</li>`).join('')}</ul></div><div class="bg-white rounded-lg border border-amber-100 p-4"><h6 class="font-bold text-amber-700 text-sm mb-2"><i class="fas fa-arrow-trend-up mr-1"></i>Improve Next</h6><ul class="list-disc pl-5 text-sm text-slate-700 space-y-1">${(evaluation.improvements || []).map(item => `<li>${Security.escapeHTML(item)}</li>`).join('')}</ul></div></div>${evaluation.overallFeedback ? `<div class="mt-4 text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(evaluation.overallFeedback)}</div>` : ''}${evaluation.correctedAnswer ? `<details class="mt-4 bg-white border border-indigo-100 rounded-lg p-4"><summary class="cursor-pointer font-bold text-indigo-700">View Improved Sample Answer</summary><p class="mt-3 whitespace-pre-wrap text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(evaluation.correctedAnswer)}</p></details>` : ''}</div>`;
+                    feedbackEl.innerHTML = `<div class="mt-6 bg-indigo-50 border border-indigo-200 rounded-xl p-5"><div class="flex items-center justify-between gap-4 mb-4"><div><p class="text-xs font-bold text-indigo-600 uppercase tracking-wider">Evaluation Result</p><h5 class="text-xl font-bold text-slate-800 mt-1">Overall Score: ${evaluation.overall}%</h5><p class="text-xs text-slate-500 mt-1">Time used: ${formatExamClock(elapsedSeconds * 1000)} of ${formatExamClock(timerDurationSeconds * 1000)}${timerExpired ? ' • time expired' : ''}</p></div>${wordsPerMinute ? `<div class="text-right"><p class="text-xs text-slate-500">Speaking pace</p><p class="font-bold text-indigo-700">${wordsPerMinute} WPM</p></div>` : ''}</div><div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">${scoreCards}</div><div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div class="bg-white rounded-lg border border-green-100 p-4"><h6 class="font-bold text-green-700 text-sm mb-2"><i class="fas fa-check-circle mr-1"></i>Strengths</h6><ul class="list-disc pl-5 text-sm text-slate-700 space-y-1">${(evaluation.strengths || []).map(item => `<li>${Security.escapeHTML(item)}</li>`).join('')}</ul></div><div class="bg-white rounded-lg border border-amber-100 p-4"><h6 class="font-bold text-amber-700 text-sm mb-2"><i class="fas fa-arrow-trend-up mr-1"></i>Improve Next</h6><ul class="list-disc pl-5 text-sm text-slate-700 space-y-1">${(evaluation.improvements || []).map(item => `<li>${Security.escapeHTML(item)}</li>`).join('')}</ul></div></div>${evaluation.overallFeedback ? `<div class="mt-4 text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(evaluation.overallFeedback)}</div>` : ''}${evaluation.correctedAnswer ? `<details class="mt-4 bg-white border border-indigo-100 rounded-lg p-4"><summary class="cursor-pointer font-bold text-indigo-700">View Improved Sample Answer</summary><p class="mt-3 whitespace-pre-wrap text-sm text-slate-700 leading-relaxed">${Security.escapeHTML(evaluation.correctedAnswer)}</p></details>` : ''}</div>`;
                 } catch (error) {
                     feedbackEl.innerHTML = `<div class="p-5 bg-red-50 border border-red-200 text-red-700 rounded-xl">Evaluation could not be completed: ${Security.escapeHTML(error.message)}</div>`;
                 } finally {
+                    view.evaluationInProgress = false;
                     button.disabled = false;
                     button.innerHTML = '<i class="fas fa-check-double mr-2"></i>Evaluate & Complete';
                 }
@@ -12166,7 +12639,7 @@ Begin the legal discussion now.`;
         startBarExam: () => {
     const apiKey = localStorage.getItem('gemini_api_key');
     if (!apiKey) { alert("Please enter your Gemini API Key in the AI Search tab first."); return; }
-    
+    window.appHandlers.barExamBusy = false;
     const savedBarExamHistory = loadBarExamHistory();
     window.appHandlers.barExamHistory = savedBarExamHistory;
     const barExamReplayHtml = savedBarExamHistory.slice(1).map(entry => {
@@ -12176,47 +12649,112 @@ Begin the legal discussion now.`;
         return `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(text)}</div></div>`;
     }).join('');
     const chatModal = document.createElement('div');
+    chatModal.id = 'bar-exam-modal';
     chatModal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4';
-    chatModal.innerHTML = `<div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"><div class="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50 flex-shrink-0"><h3 class="font-bold text-slate-800 text-lg"><i class="fas fa-gavel text-purple-600 mr-2"></i>Bar Exam Practice (ALAC)</h3><div class="flex items-center gap-3"><button type="button" onclick="window.appHandlers.resetBarExamChat()" class="text-xs font-bold text-purple-600 hover:underline"><i class="fas fa-rotate-right mr-1"></i>New Chat</button><button onclick="this.closest('.fixed').remove()" class="text-slate-400 hover:text-red-500 transition"><i class="fas fa-times"></i></button></div></div><div id="bar-exam-chat-body" class="p-6 overflow-y-auto flex-1 space-y-4">${barExamReplayHtml || '<div class="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm text-purple-900"><i class="fas fa-info-circle mr-1"></i> The Bar Examiner will ask you for a subject and number of questions. Reply to start.</div>'}</div><div class="p-4 border-t border-slate-100 bg-slate-50 flex gap-2"><textarea id="bar-exam-input" rows="2" class="flex-1 p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" placeholder="Type your answer or reply here..."></textarea><button onclick="window.appHandlers.sendBarExamMessage()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-paper-plane"></i></button></div></div>`;
+    chatModal.innerHTML = `<div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden" data-exam-scope="bar_exam"><div class="px-6 py-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-2 bg-slate-50 flex-shrink-0"><h3 class="font-bold text-slate-800 text-lg"><i class="fas fa-gavel text-purple-600 mr-2"></i>Bar Exam Practice (ALAC)</h3><div class="flex items-center gap-3"><button type="button" onclick="window.appHandlers.downloadBarExamTranscript()" class="text-xs font-bold text-slate-600 hover:text-purple-700"><i class="fas fa-download mr-1"></i>Save Transcript</button><button type="button" onclick="window.appHandlers.resetBarExamChat()" class="text-xs font-bold text-purple-600 hover:underline"><i class="fas fa-rotate-right mr-1"></i>New Chat</button><button type="button" onclick="document.getElementById('bar-exam-modal')?.remove()" class="text-slate-400 hover:text-red-500 transition"><i class="fas fa-times"></i></button></div></div><div class="px-6 py-3 border-b border-slate-100 bg-white flex-shrink-0 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-start"><div><label for="bar-exam-subject" class="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Subject (for mastery tracking)</label><input id="bar-exam-subject" type="text" value="${Security.escapeHTML(loadBarExamSubject())}" placeholder="e.g., Criminal Law, ObliCon" oninput="window.appHandlers.saveBarExamSubject(this.value)" class="w-full p-2 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-purple-500 bg-slate-50"></div><div class="md:min-w-[430px]">${examTimerBarHtml('bar_exam', 45)}</div></div><div id="bar-exam-chat-body" class="p-6 overflow-y-auto flex-1 space-y-4">${barExamReplayHtml || '<div class="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm text-purple-900"><i class="fas fa-info-circle mr-1"></i> The Bar Examiner will ask you for a subject and number of questions. Reply to start.</div>'}</div><div class="p-4 border-t border-slate-100 bg-slate-50 flex gap-2"><textarea id="bar-exam-input" rows="2" class="flex-1 p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" placeholder="Type your answer or reply here..."></textarea><button type="button" id="bar-exam-send" onclick="window.appHandlers.sendBarExamMessage()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed"><i class="fas fa-paper-plane"></i></button></div></div>`;
     document.body.appendChild(chatModal);
+    applyExamTimerLock('bar_exam');
     const restoredChatBody = document.getElementById('bar-exam-chat-body');
     if (restoredChatBody) restoredChatBody.scrollTop = restoredChatBody.scrollHeight;
+    const barInput = document.getElementById('bar-exam-input');
+    if (barInput && !barInput.disabled) barInput.focus();
 },
 sendBarExamMessage: async () => {
     const input = document.getElementById('bar-exam-input');
+    if (!input || input.disabled) return;
+    if (window.appHandlers.barExamBusy) return;
+    const timerNow = ExamClock.peek('bar_exam');
+    if (timerNow && timerNow.status === 'expired') { alert("Time's up for this Bar Examiner session. Start a New Chat or reset the timer to continue."); return; }
     const message = input.value.trim();
     if (!message) return;
-    input.value = '';
-    const chatBody = document.getElementById('bar-exam-chat-body');
-    chatBody.innerHTML += `<div class="flex justify-end"><div class="bg-purple-600 text-white p-3 rounded-lg rounded-tr-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(message)}</div></div>`;
-    chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm"><div class="loader" style="width:16px;height:16px;border-width:2px;"></div></div></div>`;
-    chatBody.scrollTop = chatBody.scrollHeight;
-    
-    window.appHandlers.barExamHistory.push({ role: "user", parts: [{ text: message }] });
-    persistBarExamHistory(window.appHandlers.barExamHistory);
     const apiKey = localStorage.getItem('gemini_api_key');
+    if (!apiKey) { alert("Please enter your Gemini API Key in the AI Search tab first."); return; }
+    const sendBtn = document.getElementById('bar-exam-send');
+    const chatBody = document.getElementById('bar-exam-chat-body');
+    if (!chatBody) return;
+    window.appHandlers.barExamBusy = true;
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.classList.add('opacity-50', 'cursor-not-allowed'); }
+    input.disabled = true;
+    input.value = '';
+    const history = Array.isArray(window.appHandlers.barExamHistory) ? window.appHandlers.barExamHistory : loadBarExamHistory();
+    window.appHandlers.barExamHistory = history;
+    const userRow = document.createElement('div');
+    userRow.className = 'flex justify-end';
+    userRow.innerHTML = `<div class="bg-purple-600 text-white p-3 rounded-lg rounded-tr-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(message)}</div>`;
+    const loaderRow = document.createElement('div');
+    loaderRow.className = 'flex justify-start';
+    loaderRow.innerHTML = '<div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm"><div class="loader" style="width:16px;height:16px;border-width:2px;"></div></div>';
+    chatBody.appendChild(userRow);
+    chatBody.appendChild(loaderRow);
+    chatBody.scrollTop = chatBody.scrollHeight;
+    history.push({ role: "user", parts: [{ text: message }] });
+    persistBarExamHistory(history);
     try {
-        const data = await GeminiService.generate(apiKey, { contents: window.appHandlers.barExamHistory });
-        const responseText = GeminiService.text(data);
-        window.appHandlers.barExamHistory.push({ role: "model", parts: [{ text: responseText }] });
-        persistBarExamHistory(window.appHandlers.barExamHistory);
-        chatBody.lastElementChild.remove();
-        chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(responseText)}</div></div>`;
+        const data = await GeminiService.generate(apiKey, { contents: history });
+        const responseText = GeminiService.text(data) || '';
+        history.push({ role: "model", parts: [{ text: responseText }] });
+        persistBarExamHistory(history);
+        loaderRow.remove();
+        chatBody.insertAdjacentHTML('beforeend', `<div class="flex justify-start"><div class="bg-slate-100 text-slate-700 p-3 rounded-lg rounded-tl-none max-w-[80%] text-sm whitespace-pre-wrap">${Security.escapeHTML(responseText)}</div></div>`);
         chatBody.scrollTop = chatBody.scrollHeight;
+        const score = parseExamScore(responseText, { defaultMax: 10 });
+        if (score !== null) {
+            const subjectInput = document.getElementById('bar-exam-subject');
+            const subjectName = String(subjectInput?.value || loadBarExamSubject() || '').trim() || 'General';
+            const timerAfter = ExamClock.get('bar_exam', 45);
+            const elapsedSeconds = Math.max(0, Math.round(ExamClock.elapsedMs(timerAfter) / 1000));
+            await StudyEngine.recordAttempt({
+                sourceType: 'bar_examiner',
+                subjectName,
+                topic: 'Bar Examiner Practice',
+                score,
+                detail: `Bar Examiner • ${score}%${timerAfter.status === 'expired' ? ' • time expired' : ''}${elapsedSeconds ? ` • ${formatExamClock(elapsedSeconds * 1000)} used` : ''}`,
+                durationSeconds: elapsedSeconds
+            });
+        }
     } catch (error) {
-        chatBody.lastElementChild.remove();
-        window.appHandlers.barExamHistory.pop();
-        persistBarExamHistory(window.appHandlers.barExamHistory);
+        loaderRow.remove();
+        history.pop();
+        persistBarExamHistory(history);
         if (input) input.value = message;
-        chatBody.innerHTML += `<div class="flex justify-start"><div class="bg-red-50 text-red-700 p-3 rounded-lg max-w-[80%] text-sm">${Security.escapeHTML(error?.message || String(error))}</div></div>`;
+        chatBody.insertAdjacentHTML('beforeend', `<div class="flex justify-start"><div class="bg-red-50 text-red-700 p-3 rounded-lg max-w-[80%] text-sm">${Security.escapeHTML(error?.message || String(error))}</div></div>`);
+        chatBody.scrollTop = chatBody.scrollHeight;
+    } finally {
+        window.appHandlers.barExamBusy = false;
+        if (sendBtn) sendBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        if (input) input.disabled = false;
+        applyExamTimerLock('bar_exam');
+        if (input && !input.disabled) input.focus();
     }
 },
+            saveBarExamSubject: (value) => {
+                persistBarExamSubject(value);
+            },
+            downloadBarExamTranscript: () => {
+                const history = Array.isArray(window.appHandlers.barExamHistory) ? window.appHandlers.barExamHistory : loadBarExamHistory();
+                const entries = history.slice(1).map(entry => {
+                    const textParts = Array.isArray(entry?.parts) ? entry.parts.map(part => String(part?.text || '')).filter(Boolean) : [];
+                    const text = textParts.join('\n').trim();
+                    if (!text) return '';
+                    const speaker = entry?.role === 'user' ? 'You' : 'Bar Examiner';
+                    return `[${speaker}]\n${text}`;
+                }).filter(Boolean);
+                if (!entries.length) { alert('No Bar Examiner conversation to save yet.'); return; }
+                const subject = String(document.getElementById('bar-exam-subject')?.value || loadBarExamSubject() || '').trim();
+                const header = `Bar Examiner Practice Transcript${subject ? ` — ${subject}` : ''}\nDate: ${new Date().toLocaleString()}\n${'='.repeat(50)}\n\n`;
+                const dateStamp = new Date().toISOString().slice(0, 10);
+                window.appHandlers.downloadText(`Bar-Exam-Transcript-${dateStamp}.txt`, header + entries.join('\n\n---\n\n'));
+            },
             resetBarExamChat: () => {
+                window.appHandlers.barExamBusy = false;
                 window.appHandlers.barExamHistory = getBarExamSystemMessages();
                 try { localStorage.removeItem('lex_bar_exam_history_v1'); } catch (_) {}
+                ExamClock.reset('bar_exam', 45);
                 const chatBody = document.getElementById('bar-exam-chat-body');
                 if (chatBody) chatBody.innerHTML = '<div class="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm text-purple-900"><i class="fas fa-info-circle mr-1"></i> New Bar Exam session started. The Bar Examiner will ask you for a subject and number of questions. Reply to start.</div>';
-                document.getElementById('bar-exam-input')?.focus();
+                applyExamTimerLock('bar_exam');
+                const input = document.getElementById('bar-exam-input');
+                if (input && !input.disabled) input.focus();
             },
             linkExistingDigestToCurrentSubject: () => {
                 const candidates = views.subject_notebook.digestsData.filter(item => !views.subject_notebook.recordLinkedToSubject(item)).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
@@ -15157,8 +15695,10 @@ generateReview: async () => {
             title: '',
             answers: {},
             feedback: {},
+            scores: {},
             created: Date.now()
         };
+        ExamClock.remove('live');
         ReviewDraftStore.save(draft);
         window.appHandlers.currentReviewData = { mode: mode, content: parsedData, draftId: draft.id };
         renderReviewOutput(output, { mode: mode, content: parsedData }, draft);
@@ -15176,7 +15716,23 @@ generateReview: async () => {
         window.appHandlers.pdfText = '';
     }
 },
-            evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100%. Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const scoreMatch = rawFeedback.match(/(?:score[^0-9]{0,10})?(100|[1-9]?[0-9])\s*%/i); if(scoreMatch){ StudyEngine.recordAttempt({sourceType:'mock_exam',subjectName:'General',topic:reviewData.question?.slice(0,80)||'Mock Exam',score:Number(scoreMatch[1]),detail:'Mock Review'}); } persistExamAnswer(docId, index, userAnswer); persistExamFeedback(docId, index, feedback); resultDiv.innerHTML = buildReviewFeedbackHtml(feedback); } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
+            setExamTimerDuration: (key, value) => {
+                if (!key) return;
+                ExamClock.setDuration(key, value);
+            },
+            startExamTimer: (key) => {
+                if (!key) return;
+                ExamClock.start(key);
+            },
+            pauseExamTimer: (key) => {
+                if (!key) return;
+                ExamClock.pause(key);
+            },
+            resetExamTimer: (key) => {
+                if (!key) return;
+                ExamClock.reset(key);
+            },
+            evaluateAnswer: async (index, docId) => { const apiKey = localStorage.getItem('gemini_api_key'); if (!apiKey) { alert("Please enter your Gemini API Key at the top of the page."); return; } const isLive = docId === null; const answerId = isLive ? `live-exam-answer-${index}` : `saved-exam-answer-${docId}-${index}`; const btnId = isLive ? `btn-eval-live-${index}` : `btn-eval-${docId}-${index}`; const resultId = isLive ? `eval-result-live-${index}` : `eval-result-${docId}-${index}`; const answerEl = document.getElementById(answerId); const userAnswer = answerEl.value.trim(); if (!userAnswer) { alert("Please type an answer first."); return; } const btn = document.getElementById(btnId); const resultDiv = document.getElementById(resultId); let reviewData; if (isLive && window.appHandlers.currentReviewData) { reviewData = window.appHandlers.currentReviewData.content[index]; } else if (!isLive && window.appHandlers.savedExamData[docId]) { reviewData = window.appHandlers.savedExamData[docId][index]; } if(!reviewData || !btn || !resultDiv || btn.disabled) return; btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Grading...'; resultDiv.classList.remove('hidden'); resultDiv.innerHTML = `<div class="p-4 bg-slate-50 rounded-lg text-sm text-slate-500 animate-pulse border border-slate-200">Professor Gemini is reviewing your answer...</div>`; try { const promptText = `You are a strict but fair law professor grading a student's answer to a Bar Exam question. Question: ${reviewData.question} Suggested Correct Answer / Rubric: ${reviewData.suggested_answer} Student's Answer: ${userAnswer} Task: Provide a brief, constructive evaluation. Mention what they got right (Issue spotting, Rule application). Mention what they missed. Give a final score out of 100% and finish your feedback with a final line in exactly this format: SCORE: X/100 (where X is the score from 0 to 100). Keep formatting clean using basic HTML tags like <b> and <br>, do NOT use code blocks or markdown backticks.`; const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: promptText }] }] }); let rawFeedback = GeminiService.text(data); let feedback = Security.sanitizeAI(rawFeedback); const score = parseExamScore(rawFeedback, { defaultMax: 100 }); persistExamAnswer(docId, index, userAnswer); persistExamFeedback(docId, index, feedback); if (score !== null) persistExamScore(docId, index, score); const liveMeta = isLive ? { title: (document.getElementById('save-review-title')?.value || '').trim(), subjectName: window.appHandlers.currentReviewData?.subjectName || '' } : ((window.appHandlers.savedReviewMeta || {})[docId] || {}); const examTitle = String(liveMeta.title || '').trim(); const subjectName = reviewSubjectLabel({ title: examTitle, subjectName: liveMeta.subjectName || liveMeta.subject || '' }); const totalQuestions = isLive ? (window.appHandlers.currentReviewData?.content || []).length : (window.appHandlers.savedExamData?.[docId] || []).length; const examTimerKey = isLive ? 'live' : `saved:${docId}`; const timerState = ExamClock.peek(examTimerKey); const elapsedSeconds = timerState ? Math.max(0, Math.round(ExamClock.elapsedMs(timerState) / 1000)) : 0; const sourceDraft = isLive ? window.appHandlers.currentReviewData?.draftId : ''; if (score !== null) { await StudyEngine.recordAttempt({ sourceType: 'mock_exam', subjectName, topic: examTitle || 'Mock Exam', score, detail: `Mock Exam • Q${index + 1}/${Math.max(1, totalQuestions)} • ${score}%${timerState && timerState.status === 'expired' ? ' • time expired' : ''}${elapsedSeconds ? ` • ${formatExamClock(elapsedSeconds * 1000)} used` : ''}`, sourceId: isLive ? (sourceDraft ? `draft:${sourceDraft}` : '') : `review:${docId}`, durationSeconds: elapsedSeconds }); } const scoreSummaryEl = document.getElementById(isLive ? 'exam-score-summary-live' : `exam-score-summary-${docId}`); if (scoreSummaryEl) { const latestScores = isLive ? (ReviewDraftStore.load()?.scores || {}) : (SavedExamAnswerStore.load(docId).scores || {}); scoreSummaryEl.innerHTML = examScoreSummaryHtml(latestScores, totalQuestions); } resultDiv.innerHTML = buildReviewFeedbackHtml(feedback); } catch (error) { resultDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm border border-red-200">Error grading answer: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double mr-1"></i> Check Answer'; } },
             setReviewQueueFilter: (value) => {
                 const view = views.saved_reviews;
                 if (!view) return;
@@ -15231,6 +15787,7 @@ generateReview: async () => {
                 const { mode, content } = window.appHandlers.currentReviewData;
                 try {
                     await AppDB.add('reviews', { title, type: mode, content: content, created: serverTimestamp() });
+                    ExamClock.remove('live');
                     ReviewDraftStore.clear();
                     window.appHandlers.currentReviewData = null;
                     alert('Review saved successfully to your Saved Reviews tab!');
@@ -15246,7 +15803,9 @@ generateReview: async () => {
                     onSubmit: async () => {
                         await AppDB.delete('reviews', id);
                         SavedExamAnswerStore.remove(id);
+                        ExamClock.remove('saved:' + id);
                         if (window.appHandlers.savedExamData) delete window.appHandlers.savedExamData[id];
+                        if (window.appHandlers.savedReviewMeta) delete window.appHandlers.savedReviewMeta[id];
                     }
                 });
             }
