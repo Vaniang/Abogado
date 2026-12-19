@@ -2251,9 +2251,28 @@ Be detailed enough that a second model can write an accurate full case digest us
         const POMO_FOCUS_MINS = 50; const POMO_BREAK_MINS = 10;
         let currentPomoSeconds = POMO_FOCUS_MINS * 60; let pomoInterval = null; let isPomoRunning = false; let currentPomoMode = 'focus'; 
 
+        const DATA_COLLECTION_LABELS = { subjects: 'Subjects', semesters: 'Semesters', notes: 'Notes', digests: 'Case Digests', doctrines: 'Doctrines', materials: 'Study Materials', material_chunks: 'Study Materials', material_chats: 'Material Chats', syllabus_items: 'Syllabus', assigned_cases: 'Assigned Cases', reviews: 'Saved Reviews', study_attempts: 'Study Progress', knowledge_vault: 'Knowledge Vault', lex_vocab: 'Legal Dictionary', codal_trainer_items: 'Codal Trainer', reminders: 'Reminders', schedule: 'Schedule', focus_sessions: 'Focus Sessions', advocacy_schedules: 'Advocacy Schedules', advocacy_sessions: 'Advocacy Sessions', masterReviewerChunks: 'Master Reviewers' };
+        function showDataLoadError(collectionName, error) {
+            console.error(`[Lex] Could not load "${collectionName}":`, error);
+            const label = DATA_COLLECTION_LABELS[collectionName] || String(collectionName || 'data').replace(/_/g, ' ');
+            let banner = document.getElementById('lex-data-error-banner');
+            if (banner) {
+                const list = banner.querySelector('[data-error-list]');
+                const existing = list.textContent ? list.textContent.split(', ') : [];
+                if (!existing.includes(label)) list.textContent = [...existing, label].join(', ');
+                return;
+            }
+            banner = document.createElement('div');
+            banner.id = 'lex-data-error-banner';
+            banner.setAttribute('role', 'alert');
+            banner.className = 'fixed top-3 left-1/2 -translate-x-1/2 z-[9999] w-[min(92vw,640px)] bg-red-50 border border-red-200 text-red-800 rounded-xl shadow-lg px-4 py-3 flex items-start gap-3 text-sm';
+            banner.innerHTML = `<i class="fas fa-triangle-exclamation text-red-500 mt-0.5"></i><div class="flex-1"><p class="font-bold">Some of your saved data could not be loaded: <span data-error-list></span>.</p><p class="text-xs text-red-600 mt-1">Your work is not deleted. This is usually a connection or sign-in problem — check your internet, then reload. <button type="button" class="underline font-bold" onclick="window.location.reload()">Reload</button></p></div><button type="button" class="text-red-400 hover:text-red-700 px-1" aria-label="Dismiss" onclick="this.parentElement.remove()"><i class="fas fa-xmark"></i></button>`;
+            banner.querySelector('[data-error-list]').textContent = label;
+            document.body.appendChild(banner);
+        }
         const AppDB = {
-            subscribe: (collectionName, callback) => { if (!currentUser) return () => {}; return onSnapshot(collection(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName), callback, (error) => { console.error(error); callback({ empty: true, forEach: () => {} }); }); },
-            subscribeQuery: (collectionName, field, op, value, callback) => { if (!currentUser) return () => {}; return onSnapshot(query(collection(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName), where(field, op, value)), callback, (error) => { console.error(error); callback({ empty: true, forEach: () => {} }); }); },
+            subscribe: (collectionName, callback) => { if (!currentUser) return () => {}; return onSnapshot(collection(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName), callback, (error) => { showDataLoadError(collectionName, error); callback({ empty: true, forEach: () => {} }); }); },
+            subscribeQuery: (collectionName, field, op, value, callback) => { if (!currentUser) return () => {}; return onSnapshot(query(collection(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName), where(field, op, value)), callback, (error) => { showDataLoadError(collectionName, error); callback({ empty: true, forEach: () => {} }); }); },
             add: async (collectionName, data) => { if (!currentUser) throw new Error("Unauthenticated"); return addDoc(collection(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName), data); },
             set: async (collectionName, id, data, options = { merge: true }) => { if (!currentUser) throw new Error("Unauthenticated"); return setDoc(doc(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName, id), data, options); },
             get: async (collectionName, id) => { if (!currentUser) throw new Error("Unauthenticated"); return getDoc(doc(db, 'artifacts', appNamespace, 'users', currentUser.uid, collectionName, id)); },
@@ -3915,6 +3934,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     </div>
                     <div id="subjects-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
                     <div id="legacy-subjects-section" class="hidden mt-10"><div class="flex items-center gap-3 mb-4"><h4 class="font-bold text-slate-600">Unassigned Legacy Notebooks</h4><span class="text-xs text-slate-400">Created before semester organization</span></div><div id="legacy-subjects-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div></div>
+                    <div id="archived-subjects-section" class="hidden mt-10"><div class="flex items-center gap-3 mb-4"><h4 class="font-bold text-slate-600">Archived Subjects</h4><span class="text-xs text-slate-400">Hidden from your workspace. Restore a subject to bring it back.</span></div><div id="archived-subjects-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div></div>
                 </div>`;
             }
             init() {
@@ -3939,7 +3959,23 @@ async ocrPdf(file, onProgress = () => {}) {
                         legacySubjects.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
                         legacySubjects.forEach(subject => legacyGrid.appendChild(this.createSubjectCard(subject, true)));
                     } else legacySection.classList.add('hidden');
+                    const archivedSubjects = this.subjects.filter(subject => subject.archived);
+                    const archivedSection = document.getElementById('archived-subjects-section');
+                    const archivedGrid = document.getElementById('archived-subjects-grid');
+                    if (archivedSection && archivedGrid) {
+                        if (archivedSubjects.length) {
+                            archivedSection.classList.remove('hidden'); archivedGrid.innerHTML = '';
+                            archivedSubjects.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+                            archivedSubjects.forEach(subject => archivedGrid.appendChild(this.createArchivedSubjectCard(subject)));
+                        } else archivedSection.classList.add('hidden');
+                    }
                 });
+            }
+            createArchivedSubjectCard(subject) {
+                const card = document.createElement('div');
+                card.className = 'bg-slate-50 p-5 rounded-xl border border-slate-200 flex flex-col gap-2';
+                card.innerHTML = `<span class="inline-block self-start px-2 py-1 bg-slate-200 text-slate-600 text-[10px] rounded font-bold tracking-wider uppercase">${Security.escapeHTML(subject.code || 'Law Subject')}</span><h4 class="text-base font-bold text-slate-700 serif-text">${Security.escapeHTML(subject.name || 'Untitled Subject')}</h4><p class="text-xs text-slate-500"><i class="fas fa-user-tie mr-1"></i>${Security.escapeHTML(subject.professor || 'Professor not set')}</p><div class="flex items-center gap-2 pt-3 mt-2 border-t border-slate-200"><button onclick="window.appHandlers.restoreSubject('${subject.id}')" class="flex-1 bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-700 px-3 py-2 rounded-lg text-xs font-bold"><i class="fas fa-rotate-left mr-1"></i>Restore Subject</button><button onclick="window.appHandlers.deleteSubject('${subject.id}')" class="px-3 py-2 rounded-lg text-xs font-bold text-slate-500 hover:text-red-700 hover:bg-red-50" title="Delete permanently"><i class="fas fa-trash"></i></button></div>`;
+                return card;
             }
             createSubjectCard(subject, isLegacy) {
                 const card = document.createElement('div');
@@ -10002,8 +10038,75 @@ initPomoPosition: () => {
                     }
                 });
             },
-            archiveSubject: (id) => { Modal.show({ title: '<i class="fas fa-box-archive text-amber-500"></i> Archive Subject', content: '<p>Archive this subject notebook? Its pages will not be deleted.</p>', submitText: 'Archive', submitClass: 'px-4 py-2 bg-amber-600 text-white rounded-lg', onSubmit: async () => await AppDB.update('subjects', id, { archived: true, updated: serverTimestamp() }) }); },
-            deleteSubject: (id) => window.appHandlers.archiveSubject(id),
+            archiveSubject: (id) => { Modal.show({ title: '<i class="fas fa-box-archive text-amber-500"></i> Archive Subject', content: '<p>Archive this subject notebook? Its pages will not be deleted.</p><p class="mt-2 text-xs text-slate-500">You can bring it back anytime with <b>Restore Subject</b> in the Archived Subjects section below your notebooks.</p>', submitText: 'Archive', submitClass: 'px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700', onSubmit: async () => await AppDB.update('subjects', id, { archived: true, updated: serverTimestamp() }) }); },
+            restoreSubject: async (id) => {
+                const subject = (views.subjects.subjects || []).find(item => item.id === id);
+                if (!subject) return;
+                const keepSemester = subject.semesterId && subject.semesterId === AppState.activeSemesterId;
+                await AppDB.update('subjects', id, { archived: false, semesterId: keepSemester ? subject.semesterId : null, updated: serverTimestamp() });
+            },
+            deleteSubject: async (id) => {
+                const subject = (views.subjects.subjects || []).find(item => item.id === id);
+                if (!subject) return;
+                const userRoot = ['artifacts', appNamespace, 'users', currentUser.uid];
+                const ownedCollections = ['notes', 'materials', 'material_chats', 'syllabus_items', 'assigned_cases', 'study_attempts'];
+                const [ownedSnapshots, digestsSnapshot, doctrinesSnapshot] = await Promise.all([
+                    Promise.all(ownedCollections.map(name => getDocs(query(collection(db, ...userRoot, name), where('subjectId', '==', id))))),
+                    getDocs(query(collection(db, ...userRoot, 'digests'), where('subjectIds', 'array-contains', id))),
+                    getDocs(query(collection(db, ...userRoot, 'doctrines'), where('subjectIds', 'array-contains', id)))
+                ]);
+                const owned = {};
+                ownedCollections.forEach((name, index) => { owned[name] = ownedSnapshots[index].docs; });
+                const subjectName = subject.name || 'Untitled Subject';
+                const counts = [
+                    ['notebook page', owned.notes.length],
+                    ['study material', owned.materials.length],
+                    ['syllabus item', owned.syllabus_items.length],
+                    ['assigned case', owned.assigned_cases.length],
+                    ['mastery record', owned.study_attempts.length],
+                    ['material chat', owned.material_chats.length]
+                ].filter(([, count]) => count > 0);
+                const masterCount = digestsSnapshot.size + doctrinesSnapshot.size;
+                const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+                Modal.show({
+                    title: '<i class="fas fa-trash text-red-600"></i> Delete Subject Permanently',
+                    content: `
+                        <div class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-900">
+                            <p class="font-bold">Permanently delete ${Security.escapeHTML(subjectName)}?</p>
+                            <p class="mt-2">This cannot be undone.</p>
+                        </div>
+                        ${counts.length || masterCount ? `<div class="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-700"><p class="font-bold mb-1">What will change:</p>${counts.length ? `<ul class="list-disc pl-5 space-y-0.5">${counts.map(([label, count]) => `<li>${plural(count, label)} permanently deleted</li>`).join('')}</ul>` : ''}${masterCount ? `<p class="mt-2 text-xs text-slate-500">${masterCount === 1 ? '1 linked record' : `${masterCount} linked records`} in the Consolidated Case Digests / Doctrine Matrix will be kept but unlinked from this subject.</p>` : ''}</div>` : ''}
+                        <label class="mt-4 flex items-start gap-3 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50">
+                            <input type="checkbox" id="confirm-delete-subject" class="mt-1">
+                            <span class="text-sm text-slate-700">I understand this subject and its pages, materials, and records will be permanently deleted.</span>
+                        </label>`,
+                    submitText: 'Delete Permanently',
+                    submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-bold',
+                    onSubmit: async () => {
+                        if (!document.getElementById('confirm-delete-subject')?.checked) throw new Error('Please check the confirmation box before deleting the subject.');
+                        for (const note of owned.notes) { try { await MasterReviewerStorage.remove(note.id); } catch (error) { console.error(error); } }
+                        for (const material of owned.materials) { try { await MaterialUtils.deleteChunks(material.id); } catch (error) { console.error(error); } }
+                        const ownedDocs = ownedCollections.flatMap(name => owned[name]);
+                        for (let index = 0; index < ownedDocs.length; index += 450) {
+                            const batch = writeBatch(db);
+                            ownedDocs.slice(index, index + 450).forEach(record => batch.delete(record.ref));
+                            await batch.commit();
+                        }
+                        const unlinkDocs = [...digestsSnapshot.docs, ...doctrinesSnapshot.docs];
+                        for (let index = 0; index < unlinkDocs.length; index += 450) {
+                            const batch = writeBatch(db);
+                            unlinkDocs.slice(index, index + 450).forEach(record => {
+                                const data = record.data() || {};
+                                const remaining = (Array.isArray(data.subjectIds) ? data.subjectIds : []).filter(sid => sid !== id);
+                                const unlinked = [...new Set([...(Array.isArray(data.unlinkedSubjectIds) ? data.unlinkedSubjectIds : []), id])];
+                                batch.update(record.ref, { subjectIds: remaining, unlinkedSubjectIds: unlinked, primarySubjectId: data.primarySubjectId === id ? (remaining[0] || null) : (data.primarySubjectId || null), updated: serverTimestamp() });
+                            });
+                            await batch.commit();
+                        }
+                        await AppDB.delete('subjects', id);
+                    }
+                });
+            },
             assignSubjectToActive: async (id) => { if (!AppState.activeSemesterId) return; await AppDB.update('subjects', id, { semesterId: AppState.activeSemesterId, updated: serverTimestamp() }); },
             openSubject: (id, name) => {
                 LexWorkspaceTabs.openSubject(id, name);
