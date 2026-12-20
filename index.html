@@ -986,7 +986,6 @@ const CloudStorage = {
     formData.append("file", file);
     formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
     formData.append("folder", "lex_materials");
-    formData.append("return_delete_token", "true");
     const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`, { method: "POST", body: formData });
     if (!response.ok) {
       let message = `Cloudinary upload failed (HTTP ${response.status}).`;
