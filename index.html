@@ -1033,10 +1033,11 @@ let currentUser = null;
         const DEFAULT_NOTE_SECTIONS = [
             { id: 'dashboard', order: 0, label: 'Overview', icon: 'fa-chart-pie' },
             { id: 'lessons', order: 1, label: 'Lessons', icon: 'fa-book-open-reader' },
-            { id: 'class_notes', order: 2, label: 'Class Notes', icon: 'fa-pen-to-square' },
-            { id: 'codal_provisions', order: 3, label: 'Codal Provisions', icon: 'fa-scale-balanced' },
-            { id: 'case_digests', order: 4, label: 'Case Analysis Notes', icon: 'fa-gavel' },
-            { id: 'master_outline', order: 5, label: 'Master Reviewer', icon: 'fa-sitemap' }
+            { id: 'final_notes', order: 2, label: 'Final Notes', icon: 'fa-file-circle-check' },
+            { id: 'class_notes', order: 3, label: 'Class Notes', icon: 'fa-pen-to-square' },
+            { id: 'codal_provisions', order: 4, label: 'Codal Provisions', icon: 'fa-scale-balanced' },
+            { id: 'case_digests', order: 5, label: 'Case Analysis Notes', icon: 'fa-gavel' },
+            { id: 'master_outline', order: 6, label: 'Master Reviewer', icon: 'fa-sitemap' }
         ];
 
         const NOTE_TEMPLATES = {
@@ -3109,6 +3110,60 @@ async ocrPdf(file, onProgress = () => {}) {
         return selected.sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
     },
 
+    async uploadPdfMaterial({ file, subject, metadata = {} } = {}) {
+        if (!file) throw new Error('Please select a PDF file.');
+        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Only PDF files are supported.');
+        if (file.size > this.maxFileBytes) throw new Error('The PDF is larger than 50 MB.');
+        let materialId = null;
+        try {
+            const materialRef = await AppDB.add('materials', {
+                subjectId: subject.id,
+                subjectName: subject.name,
+                semesterId: subject.semesterId || null,
+                ...metadata,
+                filename: file.name,
+                sizeBytes: file.size,
+                status: 'uploading',
+                extractionStatus: 'uploading',
+                created: serverTimestamp(),
+                updated: serverTimestamp()
+            });
+            materialId = materialRef.id;
+            const uploaded = await CloudStorage.upload(file);
+            await AppDB.update('materials', materialId, {
+                storagePath: uploaded.storagePath,
+                deleteToken: uploaded.deleteToken,
+                resourceType: uploaded.resourceType,
+                downloadURL: uploaded.downloadURL,
+                status: 'extracting',
+                extractionStatus: 'extracting',
+                updated: serverTimestamp()
+            });
+            const extracted = await this.extractPdf(file);
+            const chunks = this.makeChunks(extracted.pages);
+            if (chunks.length) {
+                const apiKey = localStorage.getItem('gemini_api_key') || '';
+                await this.saveChunks(materialId, subject.id, subject.semesterId, chunks, apiKey);
+            }
+            await AppDB.update('materials', materialId, {
+                status: 'ready',
+                extractionStatus: extracted.scannedLikely ? 'scanned' : 'ready',
+                pageCount: extracted.pageCount,
+                processedPages: extracted.processedPages,
+                extractedCharacters: extracted.totalCharacters,
+                chunkCount: chunks.length,
+                extractionTruncated: extracted.truncated,
+                extractionError: extracted.scannedLikely ? 'Little or no selectable text was detected.' : '',
+                updated: serverTimestamp()
+            });
+            return materialId;
+        } catch (uploadError) {
+            console.error(uploadError);
+            if (materialId) { try { await AppDB.delete('materials', materialId); } catch (_) {} }
+            throw new Error(`Upload failed. ${uploadError.message || ''}`.trim());
+        }
+    },
+
     context(material, chunks = []) {
         return chunks.map(chunk => `SOURCE: ${material.title} (${this.pageLabel(chunk)})\n${chunk.text}`).join('\n\n---\n\n');
     },
@@ -5043,7 +5098,9 @@ Return ONLY valid JSON in this exact shape:
                     snapshot.forEach(record => this.materialsData.push({ id: record.id, ...record.data() }));
                     this.materialsData.sort((a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }));
                     if (this.activePanel === 'materials' && !this.currentMaterialId) this.showMaterials();
+                    else if (this.activePanel === 'final_notes' && !this.currentMaterialId) this.showFinalNotes();
                     else if (this.activePanel === 'overview') this.showOverview();
+                    else if (this.activePanel === 'materials' || this.activePanel === 'final_notes') this.renderSidebar();
                 });
                 this.unsubscribeSyllabus = AppDB.subscribeQuery('syllabus_items', 'subjectId', '==', subjectId, snapshot => {
                     this.syllabusData = [];
@@ -5193,11 +5250,60 @@ Return ONLY valid JSON in this exact shape:
                 if (norm(heading).includes(norm(provision)) || norm(provision).includes(norm(heading))) return heading;
                 return `${provision} — ${heading}`;
             }
+            isFinalNotes(material) {
+                return Boolean(material) && (material.isFinalNotes === true || material.noteKind === 'final_notes' || material.materialType === 'Final Notes');
+            }
+            finalNotesList() {
+                return (this.materialsData || []).filter(material => this.isFinalNotes(material)).sort((a, b) => {
+                    const toMs = item => {
+                        const created = item?.created;
+                        if (!created) return 0;
+                        if (typeof created.toMillis === 'function') return created.toMillis();
+                        if (typeof created.seconds === 'number') return created.seconds * 1000;
+                        const parsed = Date.parse(created);
+                        return Number.isFinite(parsed) ? parsed : 0;
+                    };
+                    return toMs(b) - toMs(a) || String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' });
+                });
+            }
+            regularMaterialsList() {
+                return (this.materialsData || []).filter(material => !this.isFinalNotes(material));
+            }
+            finalNoteTermLabel(material) {
+                if (material?.termLabel) return material.termLabel;
+                const semester = AppState.activeSemester || null;
+                const fallback = semester ? `${semester.schoolYear || ''} • ${semester.term || ''}`.replace(/^•\s*|\s*•$/g, '').trim() : '';
+                return fallback || 'Unassigned Term';
+            }
+            finalNotePeriodLabel(period) {
+                const map = { end_of_term: 'End of Term', midterm: 'Midterm', finals: 'Finals', other: 'Other' };
+                return map[period] || 'End of Term';
+            }
             renderSidebar() {
                 const list = document.getElementById('notebook-pages-list'); if (!list) return;
                 const dashboardActive = this.activePanel === 'overview';
                 list.innerHTML = `<button onclick="window.appHandlers.showSubjectOverview()" class="w-full text-left px-5 py-4 border-b border-slate-200 ${dashboardActive ? 'bg-slate-900 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-900'} text-sm font-bold flex items-center gap-3"><i class="fas fa-chart-pie text-amber-400"></i>Overview</button>`;
                 DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard' && section.id !== 'syllabus').forEach(section => {
+                    if (section.id === 'final_notes') {
+                        const finalActive = this.activePanel === 'final_notes';
+                        const notes = this.finalNotesList();
+                        const heading = document.createElement('div');
+                        heading.className = `notebook-section-heading px-4 py-2.5 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider flex justify-between items-center ${finalActive ? 'bg-teal-50 text-teal-700' : 'bg-slate-100 text-slate-500'}`;
+                        heading.innerHTML = `<button onclick="window.appHandlers.showSubjectFinalNotes()" class="flex items-center gap-2 hover:text-teal-700"><i class="fas ${section.icon}"></i>${Security.escapeHTML(section.label)}<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-700">${notes.length}</span></button><button onclick="window.appHandlers.uploadFinalNotes()" class="text-teal-600 hover:text-teal-800" title="Upload Final Notes"><i class="fas fa-upload"></i></button>`;
+                        list.appendChild(heading);
+                        if (!notes.length) {
+                            const empty = document.createElement('div'); empty.className = 'px-5 py-3 text-xs text-slate-300 italic border-b border-slate-100'; empty.textContent = 'No final notes yet'; list.appendChild(empty);
+                        }
+                        notes.forEach(material => {
+                            const isActive = this.currentMaterialId === material.id && this.activePanel === 'final_notes';
+                            const button = document.createElement('button');
+                            button.className = `w-full text-left px-5 py-3 border-b border-slate-100 text-sm font-medium transition group flex justify-between items-center gap-2 ${isActive ? 'bg-teal-50 text-teal-800 border-l-4 border-l-teal-500' : 'text-slate-600 hover:bg-slate-50 border-l-4 border-l-transparent'}`;
+                            button.innerHTML = `<span class="flex-1 min-w-0"><span class="block truncate">${Security.escapeHTML(material.title || material.filename || 'Untitled Final Notes')}</span><span class="block text-[10px] text-slate-400 mt-0.5 truncate">${Security.escapeHTML(this.finalNoteTermLabel(material))} · ${Security.escapeHTML(this.finalNotePeriodLabel(material.examPeriod))}</span></span><i class="fas fa-trash text-slate-300 hover:text-red-500 transition px-1 py-1 opacity-0 group-hover:opacity-100" onclick="event.stopPropagation(); window.appHandlers.deleteSubjectMaterial('${material.id}')"></i>`;
+                            button.onclick = () => window.appHandlers.openSubjectMaterial(material.id);
+                            list.appendChild(button);
+                        });
+                        return;
+                    }
                     if (section.id === 'lessons') {
                         const lessonsActive = this.activePanel === 'lessons';
                         const heading = document.createElement('div');
@@ -5253,7 +5359,9 @@ Return ONLY valid JSON in this exact shape:
                 const readyMaterialCount = this.materialsData.filter(m => (m.extractionStatus || m.status) === 'ready').length;
                 const digestCount = this.linkedDigests().length;
                 const doctrineCount = this.linkedDoctrines().length;
-                const materialCount = this.materialsData.length;
+                const finalNotes = this.finalNotesList();
+                const finalNotesCount = finalNotes.length;
+                const materialCount = this.regularMaterialsList().length;
                 const assignedCaseCount = this.assignedCasesData.length;
                 const pendingAssignedCases = this.assignedCasesData.filter(
                     item => item.status !== 'digested' && !item.digestId
@@ -5290,6 +5398,7 @@ Return ONLY valid JSON in this exact shape:
                         <div class="mb-4"><h4 class="text-lg font-bold text-slate-800">Summary & Links</h4><p class="text-sm text-slate-500">Open the study tools linked to this subject.</p></div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                             ${toolCard('window.appHandlers.showSubjectMaterials()', 'fa-folder-open', 'bg-emerald-50 text-emerald-600', 'Study Materials', 'Readings and PDF study tools', materialCount)}
+                            ${toolCard('window.appHandlers.showSubjectFinalNotes()', 'fa-file-circle-check', 'bg-teal-50 text-teal-600', 'Final Notes', 'Arranged end-of-term notes by term', finalNotesCount)}
                             ${toolCard('window.appHandlers.showSubjectAssignedCases()', 'fa-list-ul', 'bg-indigo-50 text-indigo-600', 'Assigned Cases', caseDetail, assignedCaseCount)}
                             ${toolCard('window.appHandlers.showSubjectDigests()', 'fa-gavel', 'bg-amber-50 text-amber-600', 'Case Digests', 'Cases linked to this subject', digestCount)}
                             ${toolCard('window.appHandlers.showSubjectDoctrines()', 'fa-table', 'bg-blue-50 text-blue-600', 'Doctrine Matrix', 'Doctrines linked to this subject', doctrineCount)}
@@ -5728,7 +5837,8 @@ Return ONLY valid JSON in this exact shape:
                 this.renderSidebar();
                 const area = document.getElementById('notebook-editor-area');
                 if (!area) return;
-                const cards = this.materialsData.map(material => {
+                const materials = this.regularMaterialsList();
+                const cards = materials.map(material => {
                     const status = material.extractionStatus || material.status || 'uploaded';
                     const ready = status === 'ready';
                     const scanned = status === 'scanned';
@@ -5767,22 +5877,115 @@ Return ONLY valid JSON in this exact shape:
                 }).join('');
                 area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto">
                     <button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-blue-700 mb-3"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button>
-                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-emerald-600">Subject Materials</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Materials</h3><p class="text-sm text-slate-500 mt-1">Upload PDF readings and use their extracted pages for notes and practice questions.</p></div><button onclick="window.appHandlers.uploadSubjectMaterial()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-cloud-arrow-up mr-2"></i>Upload PDF</button></div>
-                    ${this.materialsData.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-folder-open text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No study materials yet</h4><p class="text-sm text-slate-500 mt-2 max-w-lg mx-auto">Start with a text-based PDF such as a handout, codal compilation, assigned reading, or professor's outline.</p><button onclick="window.appHandlers.uploadSubjectMaterial()" class="mt-5 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-plus mr-2"></i>Upload Your First PDF</button></div>`}
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6"><div><p class="text-xs uppercase tracking-widest font-bold text-emerald-600">Subject Materials</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(this.subjectName)} — Materials</h3><p class="text-sm text-slate-500 mt-1">Upload PDF readings and use their extracted pages for notes and practice questions.</p></div><div class="flex flex-wrap gap-2 flex-shrink-0"><button onclick="window.appHandlers.showSubjectFinalNotes()" class="bg-white border border-teal-200 text-teal-700 hover:bg-teal-50 px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-file-circle-check mr-2"></i>Final Notes (${this.finalNotesList().length})</button><button onclick="window.appHandlers.uploadSubjectMaterial()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-cloud-arrow-up mr-2"></i>Upload PDF</button></div></div>
+                    ${materials.length ? `<div class="space-y-4">${cards}</div>` : `<div class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-12 text-center"><i class="fas fa-folder-open text-5xl text-slate-200 mb-4"></i><h4 class="font-bold text-slate-700">No study materials yet</h4><p class="text-sm text-slate-500 mt-2 max-w-lg mx-auto">Start with a text-based PDF such as a handout, codal compilation, assigned reading, or professor's outline.</p><button onclick="window.appHandlers.uploadSubjectMaterial()" class="mt-5 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-plus mr-2"></i>Upload Your First PDF</button></div>`}
+                </div></div>`;
+            }
+            showFinalNotes() {
+                this.activeNoteId = null;
+                this.activePanel = 'final_notes';
+                this.currentMaterialId = null;
+                this.renderSidebar();
+                const area = document.getElementById('notebook-editor-area');
+                if (!area) return;
+                const esc = value => Security.escapeHTML(String(value ?? ''));
+                const notes = this.finalNotesList();
+                const readyCount = notes.filter(m => (m.extractionStatus || m.status) === 'ready').length;
+                const groups = new Map();
+                notes.forEach(material => {
+                    const term = this.finalNoteTermLabel(material);
+                    if (!groups.has(term)) groups.set(term, []);
+                    groups.get(term).push(material);
+                });
+                const cardHtml = material => {
+                    const status = material.extractionStatus || material.status || 'uploaded';
+                    const ready = status === 'ready';
+                    const scanned = status === 'scanned';
+                    const canOpenWorkspace = Boolean(material.downloadURL || material.storagePath);
+                    const needsPreparation = canOpenWorkspace && !ready && !scanned && status !== 'extracting';
+                    const statusClass = ready ? 'bg-green-100 text-green-700' : scanned ? 'bg-amber-100 text-amber-700' : status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700';
+                    const statusLabel = ready ? 'Searchable' : scanned ? 'Scanned PDF' : status === 'failed' ? 'Extraction failed' : status === 'extracting' ? 'Extracting text' : 'Uploaded';
+                    const tags = Array.isArray(material.tags) ? material.tags : [];
+                    const periodLabel = this.finalNotePeriodLabel(material.examPeriod);
+                    const termLabel = this.finalNoteTermLabel(material);
+                    return `<div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden hover:border-teal-300 transition">
+                        <div class="p-5">
+                            <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap gap-2 mb-2">
+                                        <span class="${statusClass} px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider">${statusLabel}</span>
+                                        <span class="bg-teal-100 text-teal-700 px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider"><i class="fas fa-calendar-check mr-1"></i>${esc(periodLabel)}</span>
+                                        <span class="bg-slate-100 text-slate-600 px-2 py-1 rounded text-[10px] font-bold uppercase">${esc(termLabel)}</span>
+                                    </div>
+                                    <h4 class="text-lg font-bold text-slate-800 serif-text truncate">${esc(material.title || material.filename || 'Untitled Final Notes')}</h4>
+                                    <p class="text-xs text-slate-500 mt-1">${material.pageCount ? `${Number(material.pageCount)} pages • ` : ''}${MaterialUtils.formatBytes(material.sizeBytes || 0)}${material.topic ? ` • ${esc(material.topic)}` : ''}</p>
+                                    ${material.author ? `<p class="text-xs text-slate-500 mt-1"><i class="fas fa-user-pen mr-1"></i>${esc(material.author)}</p>` : ''}
+                                    ${tags.length ? `<div class="flex flex-wrap gap-1 mt-3">${tags.slice(0, 6).map(tag => `<span class="bg-teal-50 text-teal-700 px-2 py-1 rounded text-[10px]">${esc(tag)}</span>`).join('')}</div>` : ''}
+                                    ${scanned ? `<div class="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg p-3">
+                                        <p><i class="fas fa-triangle-exclamation mr-1"></i>This PDF appears to contain scanned images. Searchable AI tools require OCR text.</p>
+                                        <button data-ocr-btn="${material.id}" onclick="window.appHandlers.runOcrOnSubjectMaterial('${material.id}')" class="mt-2 bg-amber-500 hover:bg-amber-600 text-white px-3 py-2 rounded-lg text-xs font-bold"><i class="fas fa-font mr-1"></i>Run OCR to enable AI tools</button>
+                                    </div>` : ''}
+                                    ${material.extractionError ? `<p class="mt-3 text-xs text-red-600">${esc(material.extractionError)}</p>` : ''}
+                                </div>
+                                <div class="flex flex-wrap gap-2 flex-shrink-0">
+                                    ${canOpenWorkspace ? `<button onclick="window.appHandlers.openSubjectMaterial('${material.id}')" class="px-3 py-2 text-xs font-bold rounded-lg bg-teal-600 text-white hover:bg-teal-700" title="Read the PDF beside its grounded study tools"><i class="fas fa-columns mr-1"></i>Study Workspace</button>` : ''}
+                                    ${needsPreparation ? `<button onclick="window.appHandlers.prepareSubjectMaterial('${material.id}')" class="px-3 py-2 text-xs font-bold rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200" title="Extract searchable text from the stored PDF"><i class="fas fa-wand-magic-sparkles mr-1"></i>Prepare for AI Study</button>` : ''}
+                                    ${!canOpenWorkspace ? `<button onclick="window.appHandlers.attachPdfToSubjectMaterial('${material.id}')" class="px-3 py-2 text-xs font-bold rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200" title="Attach the original PDF to these final notes"><i class="fas fa-paperclip mr-1"></i>Attach PDF</button>` : ''}
+                                    ${material.downloadURL ? `<button onclick="window.open('${esc(material.downloadURL)}', '_blank', 'noopener')" class="px-3 py-2 text-xs font-bold rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100"><i class="fas fa-file-pdf mr-1"></i>Preview</button>` : ''}
+                                    <button onclick="window.appHandlers.editSubjectMaterial('${material.id}')" class="px-3 py-2 text-xs font-bold rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200" title="Edit details"><i class="fas fa-pen"></i></button>
+                                    <button onclick="window.appHandlers.deleteSubjectMaterial('${material.id}')" class="px-3 py-2 text-xs font-bold rounded-lg bg-red-50 text-red-600 hover:bg-red-100" title="Delete"><i class="fas fa-trash"></i></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+                };
+                const groupsHtml = [...groups.entries()].map(([term, items]) => `<div class="mb-7">
+                    <div class="flex items-center justify-between gap-3 mb-3">
+                        <h4 class="text-sm font-bold text-slate-700 uppercase tracking-wider"><i class="fas fa-folder mr-2 text-teal-600"></i>${esc(term)}</h4>
+                        <span class="text-xs font-bold text-slate-400">${items.length} file${items.length === 1 ? '' : 's'}</span>
+                    </div>
+                    <div class="space-y-4">${items.map(cardHtml).join('')}</div>
+                </div>`).join('');
+                area.innerHTML = `<div class="p-4 md:p-8 overflow-y-auto h-full"><div class="max-w-6xl mx-auto pb-16">
+                    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                        <button onclick="window.appHandlers.showSubjectOverview()" class="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-teal-700"><i class="fas fa-arrow-left"></i> Back to Notebook Overview</button>
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="window.appHandlers.showSubjectMaterials()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-3 py-2 rounded-lg text-xs font-bold"><i class="fas fa-folder-open mr-1.5"></i>Materials</button>
+                            <button onclick="window.appHandlers.uploadFinalNotes()" class="bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-cloud-arrow-up mr-2"></i>Upload Final Notes</button>
+                        </div>
+                    </div>
+                    <div class="bg-gradient-to-r from-teal-700 via-teal-600 to-emerald-600 rounded-2xl p-6 md:p-7 text-white shadow-md">
+                        <p class="text-xs uppercase tracking-widest text-teal-100 font-bold">End-of-Term Archive</p>
+                        <h3 class="text-2xl md:text-3xl font-bold serif-text mt-1">Final Notes</h3>
+                        <p class="text-sm text-teal-50 mt-2 max-w-2xl">Keep your arranged and finalized notes for each subject per term. Upload the finished PDF at the end of the semester, tag it by exam period, and open it anytime in the Study Workspace or use it as an AI lesson source.</p>
+                        <div class="flex flex-wrap gap-2 mt-4 text-xs font-bold">
+                            <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-calendar-day mr-1"></i>${esc(AppState.activeLabel())}</span>
+                            <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-file-circle-check mr-1"></i>${notes.length} file${notes.length === 1 ? '' : 's'}</span>
+                            <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-folder-tree mr-1"></i>${groups.size} term${groups.size === 1 ? '' : 's'}</span>
+                            <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-magnifying-glass mr-1"></i>${readyCount} searchable</span>
+                        </div>
+                    </div>
+                    ${notes.length ? `<div class="mt-6">${groupsHtml}</div>` : `<div class="mt-6 bg-white border-2 border-dashed border-teal-300 rounded-2xl p-10 text-center">
+                        <div class="w-16 h-16 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center mx-auto text-2xl"><i class="fas fa-file-circle-check"></i></div>
+                        <h4 class="text-xl font-bold text-slate-800 mt-4">No final notes uploaded yet</h4>
+                        <p class="text-sm text-slate-500 mt-2 max-w-lg mx-auto">When the term ends, upload your arranged and finalized notes here. They are stored separately from your class materials, grouped by school year and term, and remain available for review, Study Workspace, and AI lessons.</p>
+                        <button onclick="window.appHandlers.uploadFinalNotes()" class="mt-6 bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-cloud-arrow-up mr-2"></i>Upload Final Notes</button>
+                    </div>`}
                 </div></div>`;
             }
             showMaterialWorkspace(materialId) {
                 const material = this.materialsData.find(item => item.id === materialId);
                 if (!material) return;
+                const isFinal = this.isFinalNotes(material);
                 this.activeNoteId = null;
-                this.activePanel = 'materials';
+                this.activePanel = isFinal ? 'final_notes' : 'materials';
                 this.currentMaterialId = materialId;
                 this.renderSidebar();
                 const savedKey = localStorage.getItem('gemini_api_key') || '';
                 const area = document.getElementById('notebook-editor-area');
                 if (!area) return;
                 area.innerHTML = `<div class="p-8 overflow-y-auto h-full"><div class="max-w-7xl mx-auto">
-                    <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-6"><div><button onclick="window.appHandlers.showSubjectMaterials()" class="text-sm font-bold text-slate-500 hover:text-emerald-700 mb-3"><i class="fas fa-arrow-left mr-2"></i>Back to Materials</button><p class="text-xs uppercase tracking-widest font-bold text-emerald-600">Discussion Assist</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(material.title || 'Subject Material')}</h3><p class="text-sm text-slate-500 mt-1">${Number(material.pageCount || 0)} pages • ${Security.escapeHTML(material.topic || material.materialType || 'Reference material')}</p></div><div class="flex flex-wrap gap-2">${material.downloadURL ? `<button onclick="window.open('${Security.escapeHTML(material.downloadURL)}', '_blank', 'noopener')" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-file-pdf mr-2"></i>Open PDF</button>` : ''}<button onclick="window.appHandlers.uploadSubjectMaterial()" class="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-plus mr-2"></i>Add Material</button></div></div>
+                    <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-6"><div><button onclick="window.appHandlers.${isFinal ? 'showSubjectFinalNotes' : 'showSubjectMaterials'}()" class="text-sm font-bold text-slate-500 ${isFinal ? 'hover:text-teal-700' : 'hover:text-emerald-700'} mb-3"><i class="fas fa-arrow-left mr-2"></i>Back to ${isFinal ? 'Final Notes' : 'Materials'}</button><p class="text-xs uppercase tracking-widest font-bold ${isFinal ? 'text-teal-600' : 'text-emerald-600'}">${isFinal ? 'Final Notes Workspace' : 'Discussion Assist'}</p><h3 class="text-2xl font-bold text-slate-800 serif-text">${Security.escapeHTML(material.title || (isFinal ? 'Final Notes' : 'Subject Material'))}</h3><p class="text-sm text-slate-500 mt-1">${Number(material.pageCount || 0)} pages • ${Security.escapeHTML(material.topic || material.materialType || 'Reference material')}</p></div><div class="flex flex-wrap gap-2">${material.downloadURL ? `<button onclick="window.open('${Security.escapeHTML(material.downloadURL)}', '_blank', 'noopener')" class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-file-pdf mr-2"></i>Open PDF</button>` : ''}<button onclick="window.appHandlers.${isFinal ? 'uploadFinalNotes' : 'uploadSubjectMaterial'}()" class="${isFinal ? 'bg-teal-600' : 'bg-emerald-600'} text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-plus mr-2"></i>${isFinal ? 'Add Final Notes' : 'Add Material'}</button></div></div>
                    <div class="space-y-6">
 
     <!-- LEFT SIDE -->
@@ -8052,12 +8255,16 @@ const cleanAiJsonResponse = (text) => {
                             }
                             if (desiredMaterialId && desiredPanel === 'materials') {
                                 views.subject_notebook.showMaterialWorkspace(desiredMaterialId);
+                            } else if (desiredMaterialId && desiredPanel === 'final_notes' && typeof views.subject_notebook.showFinalNotes === 'function') {
+                                views.subject_notebook.showMaterialWorkspace(desiredMaterialId);
                             } else if (desiredNoteId && desiredPanel === 'overview') {
                                 const note = views.subject_notebook.notesData.find(item => item.id === desiredNoteId);
                                 if (note) views.subject_notebook.openNote(note);
                                 else views.subject_notebook.showOverview();
                             } else if (desiredPanel === 'materials') {
                                 views.subject_notebook.showMaterials();
+                            } else if (desiredPanel === 'final_notes' && typeof views.subject_notebook.showFinalNotes === 'function') {
+                                views.subject_notebook.showFinalNotes();
                             } else if (desiredPanel === 'assigned_cases') {
                                 views.subject_notebook.showAssignedCases();
                             } else if (desiredPanel === 'digests') {
@@ -12123,6 +12330,7 @@ initPomoPosition: () => {
             },
             showSubjectOverview: () => views.subject_notebook.showOverview(),
             showSubjectMaterials: () => views.subject_notebook.showMaterials(),
+            showSubjectFinalNotes: () => views.subject_notebook.showFinalNotes(),
             showSubjectSyllabus: () => views.subject_notebook.showSyllabusTracker(),
             showSubjectLessons: () => views.subject_notebook.showLessons(),
             openLesson: (lessonId) => {
@@ -12581,6 +12789,88 @@ initPomoPosition: () => {
     });
 
 },
+            uploadFinalNotes: () => {
+                const subject = window.appHandlers.getCurrentSubjectContext();
+                if (!subject.id) return;
+                const activeSemester = AppState.activeSemester || null;
+                const defaultTerm = activeSemester ? `${activeSemester.schoolYear || ''} • ${activeSemester.term || ''}`.replace(/^•\s*|\s*•$/g, '').trim() : '';
+                Modal.show({
+                    title: '<i class="fas fa-file-circle-check text-teal-600"></i> Upload Final Notes',
+                    content: `
+                        <div class="p-3 bg-teal-50 border border-teal-200 rounded-lg text-sm text-teal-900 mb-4">
+                            <p class="font-bold">End-of-term archive for this subject</p>
+                            <p class="mt-1">Upload your arranged and finalized notes as a PDF. They are kept separate from your class materials, grouped by term, and can be opened in the Study Workspace or used as an AI lesson source.</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-1">PDF File <span class="text-red-500">*</span></label>
+                            <input type="file" id="final-notes-file" accept="application/pdf,.pdf" class="w-full p-2 border border-slate-300 rounded-lg bg-white">
+                        </div>
+                        <div class="mt-3">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Display Title</label>
+                            <input id="final-notes-title" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-400" placeholder="Defaults to the filename">
+                        </div>
+                        <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">Exam Period</label>
+                                <select id="final-notes-period" class="w-full p-2 border border-slate-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-teal-400">
+                                    <option value="end_of_term" selected>End of Term (Final Notes)</option>
+                                    <option value="finals">Finals</option>
+                                    <option value="midterm">Midterm</option>
+                                    <option value="other">Other</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">School Year / Term</label>
+                                <input id="final-notes-term" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-400" value="${Security.escapeHTML(defaultTerm)}" placeholder="e.g., 2026-2027 • First Semester">
+                            </div>
+                        </div>
+                        <div class="mt-3">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Coverage / Topic <span class="text-xs text-slate-400">(optional)</span></label>
+                            <input id="final-notes-topic" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-400" placeholder="e.g., Obligations and Contracts — Midterms to Finals">
+                        </div>
+                        <div class="mt-3">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Professor / Source <span class="text-xs text-slate-400">(optional)</span></label>
+                            <input id="final-notes-author" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-400" placeholder="e.g., Atty. Dela Cruz">
+                        </div>
+                        <div class="mt-3">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Tags <span class="text-xs text-slate-400">(comma-separated)</span></label>
+                            <input id="final-notes-tags" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-400" placeholder="e.g., final, arranged, reviewer">
+                        </div>
+                        <div class="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                            <i class="fas fa-circle-info mr-1"></i>Maximum file size: 50 MB. Text-based PDFs work best for AI study tools; scanned PDFs can be processed with OCR after upload.
+                        </div>`,
+                    submitText: 'Upload Final Notes',
+                    submitClass: 'px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 text-sm font-bold',
+                    onSubmit: async () => {
+                        const file = document.getElementById('final-notes-file')?.files?.[0];
+                        if (!file) throw new Error('Please select a PDF file.');
+                        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Only PDF files are supported.');
+                        if (file.size > MaterialUtils.maxFileBytes) throw new Error('The PDF is larger than 50 MB.');
+                        const title = (document.getElementById('final-notes-title')?.value || '').trim() || file.name.replace(/\.pdf$/i, '');
+                        const examPeriod = document.getElementById('final-notes-period')?.value || 'end_of_term';
+                        const termLabel = (document.getElementById('final-notes-term')?.value || '').trim() || 'Unassigned Term';
+                        const topic = (document.getElementById('final-notes-topic')?.value || '').trim();
+                        const author = (document.getElementById('final-notes-author')?.value || '').trim();
+                        const tags = (document.getElementById('final-notes-tags')?.value || '').split(',').map(v => v.trim()).filter(Boolean);
+                        await MaterialUtils.uploadPdfMaterial({
+                            file,
+                            subject,
+                            metadata: {
+                                title,
+                                materialType: 'Final Notes',
+                                isFinalNotes: true,
+                                noteKind: 'final_notes',
+                                examPeriod,
+                                termLabel,
+                                topic,
+                                author,
+                                tags
+                            }
+                        });
+                        return true;
+                    }
+                });
+            },
             attachPdfToSubjectMaterial: (id) => {
                     const material = views.subject_notebook.materialsData.find(item => item.id === id);
                     if (!material) return;
@@ -12850,56 +13140,65 @@ initPomoPosition: () => {
             editSubjectMaterial: (id) => {
                 const material = views.subject_notebook.materialsData.find(item => item.id === id);
                 if (!material) return;
+                const isFinal = views.subject_notebook.isFinalNotes(material);
+                const periodOptions = isFinal ? `<div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div><label class="block text-sm font-medium text-slate-700 mb-1">Exam Period</label>
+                        <select id="edit-material-period" class="w-full p-2 border border-slate-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-teal-400">
+                            ${[['end_of_term', 'End of Term (Final Notes)'], ['finals', 'Finals'], ['midterm', 'Midterm'], ['other', 'Other']].map(([value, label]) => `<option value="${value}" ${(material.examPeriod || 'end_of_term') === value ? 'selected' : ''}>${label}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div><label class="block text-sm font-medium text-slate-700 mb-1">School Year / Term</label>
+                        <input id="edit-material-term" class="w-full p-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-teal-400" value="${Security.escapeHTML(views.subject_notebook.finalNoteTermLabel(material))}">
+                    </div>
+                </div>` : '';
                 Modal.show({
-                    title: '<i class="fas fa-pen text-blue-600"></i> Edit Material Details',
-                    content: `<div><label class="block text-sm font-medium text-slate-700 mb-1">Title</label><input id="edit-material-title" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.title || '')}"></div><div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3"><div><label class="block text-sm font-medium text-slate-700 mb-1">Material Type</label><input id="edit-material-type" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.materialType || '')}"></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Topic / Coverage</label><input id="edit-material-topic" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.topic || '')}"></div></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Author or Source</label><input id="edit-material-author" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.author || '')}"></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Tags</label><input id="edit-material-tags" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML((material.tags || []).join(', '))}"></div>`,
+                    title: `<i class="fas fa-pen text-blue-600"></i> Edit ${isFinal ? 'Final Notes' : 'Material'} Details`,
+                    content: `<div><label class="block text-sm font-medium text-slate-700 mb-1">Title</label><input id="edit-material-title" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.title || '')}"></div>${periodOptions}<div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3"><div><label class="block text-sm font-medium text-slate-700 mb-1">${isFinal ? 'Category' : 'Material Type'}</label><input id="edit-material-type" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.materialType || '')}"></div><div><label class="block text-sm font-medium text-slate-700 mb-1">Topic / Coverage</label><input id="edit-material-topic" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.topic || '')}"></div></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Author or Source</label><input id="edit-material-author" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML(material.author || '')}"></div><div class="mt-3"><label class="block text-sm font-medium text-slate-700 mb-1">Tags</label><input id="edit-material-tags" class="w-full p-2 border border-slate-300 rounded-lg" value="${Security.escapeHTML((material.tags || []).join(', '))}"></div>`,
                     onSubmit: async () => {
                         const title = document.getElementById('edit-material-title').value.trim();
                         if (!title) throw new Error('Title is required.');
-                        await AppDB.update('materials', id, {
+                        const updates = {
                             title,
                             materialType: document.getElementById('edit-material-type').value.trim(),
                             topic: document.getElementById('edit-material-topic').value.trim(),
                             author: document.getElementById('edit-material-author').value.trim(),
                             tags: document.getElementById('edit-material-tags').value.split(',').map(value => value.trim()).filter(Boolean),
                             updated: serverTimestamp()
-                        });
+                        };
+                        if (isFinal) {
+                            updates.examPeriod = document.getElementById('edit-material-period')?.value || 'end_of_term';
+                            updates.termLabel = (document.getElementById('edit-material-term')?.value || '').trim() || 'Unassigned Term';
+                        }
+                        await AppDB.update('materials', id, updates);
                     }
                 });
             },
             deleteSubjectMaterial: (id) => {
-    const material = views.subject_notebook.materialsData.find(item => item.id === id);
-    if (!material) return;
-
-    Modal.show({
-        title: '<i class="fas fa-trash text-red-600"></i> Delete Material',
-        content: `<div class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-900">
-            <p class="font-bold">Delete ${Security.escapeHTML(material.title || 'this material')}?</p>
-            <p class="mt-2">
-                The PDF and extracted search chunks will be permanently removed.
-                Notes already generated from it will remain in the notebook.
-            </p>
-        </div>`,
-
-        submitText: 'Delete Permanently',
-
-        submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-bold',
-
-        onSubmit: async () => {
-
-           await MaterialUtils.deleteChunks(id);
-            await CloudStorage.remove(material.storagePath, material.deleteToken, material.resourceType);
-            await AppDB.delete('materials', id);
-
-            if (views.subject_notebook.currentMaterialId === id) {
-                views.subject_notebook.showMaterials();
-            }
-
-        }
-
-    });
-
-},
+                const material = views.subject_notebook.materialsData.find(item => item.id === id);
+                if (!material) return;
+                const isFinal = views.subject_notebook.isFinalNotes(material);
+                Modal.show({
+                    title: `<i class="fas fa-trash text-red-600"></i> Delete ${isFinal ? 'Final Notes' : 'Material'}`,
+                    content: `<div class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-900">
+                        <p class="font-bold">Delete ${Security.escapeHTML(material.title || (isFinal ? 'these final notes' : 'this material'))}?</p>
+                        <p class="mt-2">
+                            The PDF and extracted search chunks will be permanently removed.
+                            Notes already generated from it will remain in the notebook.
+                        </p>
+                    </div>`,
+                    submitText: 'Delete Permanently',
+                    submitClass: 'px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-bold',
+                    onSubmit: async () => {
+                        await MaterialUtils.deleteChunks(id);
+                        await CloudStorage.remove(material.storagePath, material.deleteToken, material.resourceType);
+                        await AppDB.delete('materials', id);
+                        if (views.subject_notebook.currentMaterialId === id) {
+                            if (isFinal) views.subject_notebook.showFinalNotes();
+                            else views.subject_notebook.showMaterials();
+                        }
+                    }
+                });
+            },
             renderMaterialAssistantResult: (material, title, html, chunks, outputType, suggestedTitle, sectionId) => {
                 const output = document.getElementById('material-assistant-output');
                 if (!output) return;
@@ -13773,8 +14072,8 @@ sendBarExamMessage: async () => {
                 Modal.show({ title: '<i class="fas fa-unlink text-slate-500"></i> Unlink Doctrine', content: '<p>This removes the doctrine only from the current subject. The master record remains in the consolidated Doctrine Matrix and other linked subjects.</p>', submitText: 'Unlink Only', submitClass: 'px-4 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-800 text-sm font-bold', onSubmit: async () => window.appHandlers.updateMasterRecordSubjectLink('doctrines', id, false) });
             },
             addNote: (subjectId, presetSection = 'class_notes') => {
-                const allowedPreset = presetSection === 'lessons' ? 'class_notes' : presetSection;
-                const sectionOptions = DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard' && section.id !== 'lessons').map(section => `<option value="${section.id}" ${section.id === allowedPreset ? 'selected' : ''}>${Security.escapeHTML(section.label)}</option>`).join('');
+                const allowedPreset = (presetSection === 'lessons' || presetSection === 'final_notes') ? 'class_notes' : presetSection;
+                const sectionOptions = DEFAULT_NOTE_SECTIONS.filter(section => section.id !== 'dashboard' && section.id !== 'lessons' && section.id !== 'final_notes').map(section => `<option value="${section.id}" ${section.id === allowedPreset ? 'selected' : ''}>${Security.escapeHTML(section.label)}</option>`).join('');
                 const templateOptions = [
                     ['blank', 'Blank Page'],
                     ['class_note', 'Class Note'],
