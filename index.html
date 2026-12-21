@@ -1047,6 +1047,68 @@ let currentUser = null;
             recitation: `<div class="note-template-block"><h2>Question</h2><p class="note-template-placeholder">Write the professor-style question.</p><h2>Direct Answer</h2><p class="note-template-placeholder">Answer yes/no or state the controlling conclusion.</p><h2>Legal Basis</h2><p class="note-template-placeholder">State the rule, provision, or doctrine.</p><h2>Application and Exceptions</h2><p class="note-template-placeholder">Apply the rule to the facts and anticipate follow-up questions.</p></div>`
         };
 
+        const LexAIUi = {
+            meta(data = {}) {
+                const model = String(data?._lexModel || data?.model || '').trim();
+                return {
+                    model,
+                    label: model ? GeminiService.friendlyModelName(model) : '',
+                    fallback: Boolean(data?._lexFallbackUsed || data?.fallback),
+                    attemptCount: Array.isArray(data?._lexAttemptedModels)
+                        ? data._lexAttemptedModels.length
+                        : (Number(data?.attemptCount) || 0)
+                };
+            },
+            badge(metaOrData = {}, extraClass = '') {
+                if (!metaOrData) return '';
+                const hasMetaShape =
+                    typeof metaOrData.label === 'string' ||
+                    typeof metaOrData.model === 'string' ||
+                    typeof metaOrData.fallback === 'boolean';
+                const meta = hasMetaShape ? metaOrData : this.meta(metaOrData);
+                if (!meta.label) return '';
+                return `<span data-lex-model-badge="${Security.escapeHTML(meta.model || '')}" class="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-500 ${extraClass}"><i class="fas fa-microchip"></i>${Security.escapeHTML(meta.label)}${meta.fallback ? ' • fallback' : ''}</span>`;
+            },
+            async copyText(text, button = null) {
+                const value = String(text ?? '');
+                if (!value.trim()) return false;
+                let copied = false;
+                try {
+                    if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(value);
+                        copied = true;
+                    }
+                } catch (_) {}
+                if (!copied) {
+                    const area = document.createElement('textarea');
+                    area.value = value;
+                    area.setAttribute('readonly', '');
+                    area.style.position = 'fixed';
+                    area.style.opacity = '0';
+                    document.body.appendChild(area);
+                    area.select();
+                    try { copied = document.execCommand('copy'); } catch (_) {}
+                    area.remove();
+                }
+                if (button) {
+                    const original = button.innerHTML;
+                    button.innerHTML = copied
+                        ? '<i class="fas fa-check mr-1"></i>Copied'
+                        : '<i class="fas fa-xmark mr-1"></i>Copy failed';
+                    setTimeout(() => { if (button?.isConnected) button.innerHTML = original; }, 1500);
+                }
+                return copied;
+            },
+            async copyElement(elementOrId, button = null) {
+                const el = typeof elementOrId === 'string'
+                    ? document.getElementById(elementOrId)
+                    : elementOrId;
+                if (!el) return false;
+                const text = (el.innerText || el.textContent || '').trim();
+                return this.copyText(text, button);
+            }
+        };
+
         const Security = {
             escapeHTML: (value = '') => String(value)
                 .replace(/&/g, '&amp;')
@@ -1454,8 +1516,83 @@ let currentUser = null;
         // Central Gemini client — resilient production-style model routing.
         // V5.3 prefers stable current Flash models, retries transient capacity errors,
         // and automatically fails over when one model is overloaded/unavailable.
+        const LexAIPrefs = {
+            storageKey: 'lex_ai_prefs_v1',
+            defaults: {
+                depth: 'standard',
+                language: 'english',
+                focus: 'general',
+                modelMode: 'balanced'
+            },
+            options: {
+                depth: { concise: 'Concise', standard: 'Standard', deep: 'Deep dive' },
+                language: { english: 'English-first', taglish: 'English + Taglish', filipino: 'More Filipino/Taglish' },
+                focus: { general: 'General law school', recitation: 'Recitation-ready', bar: 'Bar review / ALAC' },
+                modelMode: { balanced: 'Balanced', fast: 'Fastest', quality: 'Highest quality' }
+            },
+            get() {
+                const prefs = { ...this.defaults };
+                try {
+                    const stored = JSON.parse(localStorage.getItem(this.storageKey) || '{}') || {};
+                    Object.keys(prefs).forEach(key => {
+                        if (this.options[key] && Object.prototype.hasOwnProperty.call(this.options[key], stored[key])) {
+                            prefs[key] = stored[key];
+                        }
+                    });
+                } catch (_) {}
+                return prefs;
+            },
+            save(values = {}) {
+                const next = this.get();
+                Object.keys(this.options).forEach(key => {
+                    if (values[key] && Object.prototype.hasOwnProperty.call(this.options[key], values[key])) {
+                        next[key] = values[key];
+                    }
+                });
+                try { localStorage.setItem(this.storageKey, JSON.stringify(next)); } catch (_) {}
+                return next;
+            },
+            summary(prefs = this.get()) {
+                const label = (group, value) => this.options[group]?.[value] || value;
+                return [
+                    label('depth', prefs.depth),
+                    label('language', prefs.language),
+                    label('focus', prefs.focus),
+                    label('modelMode', prefs.modelMode)
+                ].join(' • ');
+            },
+            instruction() {
+                const prefs = this.get();
+                const depth = {
+                    concise: 'Keep responses concise and tightly focused on the exact question; avoid repetition.',
+                    standard: 'Give balanced, complete explanations with enough detail for class recitation and review.',
+                    deep: 'Give deeper, structured explanations with qualifications, distinctions, examples, and memory aids when useful.'
+                }[prefs.depth];
+                const language = {
+                    english: 'Use clear English as the default explanation language; still include Filipino/Taglish sections when the task explicitly requires them.',
+                    taglish: 'Use clear English for legal rules, and add brief natural Tagalog/Taglish explanations of key rules or takeaways where helpful or required.',
+                    filipino: 'Use natural Filipino/Taglish as the main explanatory language while retaining legal terms, codal text, and case names in English; still provide required English legal analysis where the task mandates it.'
+                }[prefs.language];
+                const focus = {
+                    general: 'Support general law-school comprehension and recitation preparation.',
+                    recitation: 'Make answers recitation-ready: direct answers, clean enumerations, likely professor follow-ups, and compact recall cues.',
+                    bar: 'Train toward the Philippine Bar: issue spotting, ALAC structure, legal basis, distinctions, exceptions, and common traps.'
+                }[prefs.focus];
+                return [
+                    'LEX GLOBAL STUDY PREFERENCES (apply only where compatible with the task, required output format, and source restrictions):',
+                    `- ${depth}`,
+                    `- ${language}`,
+                    `- ${focus}`,
+                    '- Always prioritize accuracy. Task-specific rules, source-only limits, and required JSON, HTML, raw-code, or Mermaid output formats override these preferences.',
+                    '- Never add commentary outside a required raw output, and never invent legal authorities.'
+                ].join('\n');
+            }
+        };
+
         const GeminiService = {
             cache: new Map(),
+            requestTimeoutMs: 90000,
+            discoveryTimeoutMs: 20000,
 
             // Stable model IDs are intentionally preferred over the moving
             // "gemini-flash-latest" alias. models.list() still augments this list
@@ -1563,6 +1700,70 @@ let currentUser = null;
                 await new Promise(resolve => setTimeout(resolve, ms));
             },
 
+            normalizeTransportError(error, timeoutMs = this.requestTimeoutMs) {
+                if (error?.lexCode) return error;
+
+                if (error?.name === 'AbortError') {
+                    const timeoutError = new Error(
+                        `Gemini did not respond within ${Math.round(timeoutMs / 1000)} seconds.`
+                    );
+                    timeoutError.lexCode = 'TIMEOUT';
+                    timeoutError.retryable = true;
+                    return timeoutError;
+                }
+
+                if (error instanceof TypeError) {
+                    const networkError = new Error(
+                        'Could not reach Gemini. Check your internet connection and try again.'
+                    );
+                    networkError.lexCode = 'NETWORK';
+                    networkError.retryable = true;
+                    return networkError;
+                }
+
+                return error;
+            },
+
+            applyPreferences(requestBody, options = {}) {
+                if (
+                    options.applyPreferences === false ||
+                    !requestBody ||
+                    typeof requestBody !== 'object'
+                ) {
+                    return requestBody;
+                }
+
+                const existing = requestBody.systemInstruction;
+                const existingText =
+                    typeof existing === 'string'
+                        ? existing
+                        : Array.isArray(existing?.parts)
+                        ? existing.parts.map(part => part?.text || '').filter(Boolean).join('\n').trim()
+                        : '';
+
+                return {
+                    ...requestBody,
+                    systemInstruction: {
+                        parts: [{
+                            text: [existingText, LexAIPrefs.instruction()].filter(Boolean).join('\n\n')
+                        }]
+                    }
+                };
+            },
+
+            applyModelPreference(models = [], options = {}) {
+                const list = Array.isArray(models) ? [...models] : [];
+                if (options.applyModelPreference === false) return list;
+
+                const mode = LexAIPrefs.get().modelMode;
+                if (mode === 'balanced') return list;
+
+                const isLite = name => /lite/i.test(String(name || ''));
+                return mode === 'fast'
+                    ? [...list.filter(isLite), ...list.filter(name => !isLite(name))]
+                    : [...list.filter(name => !isLite(name)), ...list.filter(isLite)];
+            },
+
             async readError(response) {
                 let payload = null;
                 try {
@@ -1587,6 +1788,8 @@ let currentUser = null;
 
                 return (
                     Boolean(error?.retryable) ||
+                    error?.lexCode === 'TIMEOUT' ||
+                    error?.lexCode === 'NETWORK' ||
                     this.transientStatuses.has(status) ||
                     message.includes('high demand') ||
                     message.includes('temporarily unavailable') ||
@@ -1599,25 +1802,40 @@ let currentUser = null;
             async listAvailableModels(apiKey) {
                 const endpoint =
                     'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
+                const controller = new AbortController();
+                const timer = setTimeout(
+                    () => controller.abort(),
+                    this.discoveryTimeoutMs
+                );
 
-                const response = await fetch(endpoint, {
-                    headers: {
-                        'x-goog-api-key': apiKey
+                try {
+                    const response = await fetch(endpoint, {
+                        headers: {
+                            'x-goog-api-key': apiKey
+                        },
+                        signal: controller.signal
+                    });
+
+                    if (!response.ok) {
+                        throw await this.readError(response);
                     }
-                });
 
-                if (!response.ok) {
-                    throw await this.readError(response);
-                }
+                    const data = await response.json();
 
-                const data = await response.json();
-
-                return (data.models || [])
-                    .filter(model => this.isUsableTextModel(model))
-                    .sort((a, b) => this.modelScore(a) - this.modelScore(b))
-                    .map(model =>
-                        this.normalizeModelName(model.name || model.baseModelId)
+                    return (data.models || [])
+                        .filter(model => this.isUsableTextModel(model))
+                        .sort((a, b) => this.modelScore(a) - this.modelScore(b))
+                        .map(model =>
+                            this.normalizeModelName(model.name || model.baseModelId)
+                        );
+                } catch (error) {
+                    throw this.normalizeTransportError(
+                        error,
+                        this.discoveryTimeoutMs
                     );
+                } finally {
+                    clearTimeout(timer);
+                }
             },
 
             async candidateModels(apiKey, refresh = false) {
@@ -1656,68 +1874,81 @@ let currentUser = null;
                 return unique;
             },
 
-            async callModel(apiKey, modelName, requestBody) {
+            async callModel(
+                apiKey,
+                modelName,
+                requestBody,
+                timeoutMs = this.requestTimeoutMs
+            ) {
                 const model = this.normalizeModelName(modelName);
-
                 const endpoint =
                     `https://generativelanguage.googleapis.com/v1beta/${model}:generateContent`;
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-                const response = await fetch(endpoint, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-goog-api-key': apiKey
-                    },
-                    body: JSON.stringify(requestBody)
-                });
+                try {
+                    const response = await fetch(endpoint, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'x-goog-api-key': apiKey
+                        },
+                        body: JSON.stringify(requestBody),
+                        signal: controller.signal
+                    });
 
-                if (!response.ok) {
-                    throw await this.readError(response);
+                    if (!response.ok) {
+                        throw await this.readError(response);
+                    }
+
+                    const data = await response.json();
+                    const candidate = data?.candidates?.[0];
+
+                    const responseText = candidate?.content?.parts
+                        ?.map(part => part?.text || '')
+                        .join('')
+                        .trim();
+
+                    data._lexUrlContextMetadata =
+                        candidate?.urlContextMetadata ||
+                        candidate?.url_context_metadata ||
+                        null;
+
+                    if (!responseText) {
+                        const blockReason =
+                            data?.promptFeedback?.blockReason;
+
+                        const finishReason =
+                            candidate?.finishReason ||
+                            candidate?.finish_reason ||
+                            '';
+
+                        const error = new Error(
+                            blockReason
+                                ? `Gemini blocked the request: ${blockReason}`
+                                : finishReason
+                                ? `Gemini returned no usable text (finish reason: ${finishReason}).`
+                                : 'Gemini returned an empty response.'
+                        );
+
+                        error.lexCode = 'EMPTY_RESPONSE';
+                        error.retryable = true;
+                        error.finishReason = finishReason;
+                        error.urlContextMetadata =
+                            data._lexUrlContextMetadata;
+
+                        throw error;
+                    }
+
+                    data._lexModel =
+                        model.replace(/^models\//, '');
+
+                    return data;
+                } catch (error) {
+                    throw this.normalizeTransportError(error, timeoutMs);
+                } finally {
+                    clearTimeout(timer);
                 }
-
-                const data = await response.json();
-                const candidate = data?.candidates?.[0];
-
-                const responseText = candidate?.content?.parts
-                    ?.map(part => part?.text || '')
-                    .join('')
-                    .trim();
-
-                data._lexUrlContextMetadata =
-                    candidate?.urlContextMetadata ||
-                    candidate?.url_context_metadata ||
-                    null;
-
-                if (!responseText) {
-                    const blockReason =
-                        data?.promptFeedback?.blockReason;
-
-                    const finishReason =
-                        candidate?.finishReason ||
-                        candidate?.finish_reason ||
-                        '';
-
-                    const error = new Error(
-                        blockReason
-                            ? `Gemini blocked the request: ${blockReason}`
-                            : finishReason
-                            ? `Gemini returned no usable text (finish reason: ${finishReason}).`
-                            : 'Gemini returned an empty response.'
-                    );
-
-                    error.lexCode = 'EMPTY_RESPONSE';
-                    error.retryable = true;
-                    error.finishReason = finishReason;
-                    error.urlContextMetadata =
-                        data._lexUrlContextMetadata;
-
-                    throw error;
-                }
-
-                data._lexModel =
-                    model.replace(/^models\//, '');
-
-                return data;
             },
 
             async tryModelWithRetries(
@@ -1753,7 +1984,8 @@ let currentUser = null;
                         return await this.callModel(
                             apiKey,
                             model,
-                            requestBody
+                            requestBody,
+                            state.timeoutMs
                         );
                     } catch (error) {
                         lastError = error;
@@ -1781,7 +2013,8 @@ let currentUser = null;
                                 return await this.callModel(
                                     apiKey,
                                     model,
-                                    compatibleBody
+                                    compatibleBody,
+                                    state.timeoutMs
                                 );
                             } catch (compatibleError) {
                                 lastError = compatibleError;
@@ -1790,7 +2023,9 @@ let currentUser = null;
 
                         if (
                             lastError?.lexCode === 'EMPTY_RESPONSE' ||
-                            lastError?.lexCode === 'URL_RETRIEVAL_FAILED'
+                            lastError?.lexCode === 'URL_RETRIEVAL_FAILED' ||
+                            lastError?.lexCode === 'TIMEOUT' ||
+                            lastError?.lexCode === 'NETWORK'
                         ) {
                             break;
                         }
@@ -1811,8 +2046,11 @@ let currentUser = null;
                 }
 
                 const key = this.cacheKey(apiKey);
-                const discovered =
-                    await this.candidateModels(apiKey);
+                const preparedBody = this.applyPreferences(requestBody, options);
+                const discovered = this.applyModelPreference(
+                    await this.candidateModels(apiKey),
+                    options
+                );
 
                 const preferredModels =
                     Array.isArray(options.preferredModels)
@@ -1823,12 +2061,12 @@ let currentUser = null;
                         : [];
 
                 let candidates = preferredModels.length
-                    ? [
+                    ? this.applyModelPreference([
                         ...new Set([
                             ...preferredModels,
                             ...discovered
                         ])
-                    ]
+                    ], options)
                     : discovered;
 
                 let lastError = null;
@@ -1855,11 +2093,23 @@ let currentUser = null;
                     totalCalls: 0,
                     attemptedModels: [],
                     maxTotalCalls,
+                    timeoutMs:
+                        Number(options.timeoutMs) > 0
+                            ? Number(options.timeoutMs)
+                            : this.requestTimeoutMs,
+                    timeoutFailures: 0,
+                    maxTimeoutFailures:
+                        Number(options.maxTimeoutFailures) > 0
+                            ? Number(options.maxTimeoutFailures)
+                            : 2,
                     retriesPerModel:
                         Number.isInteger(options.retriesPerModel)
                             ? options.retriesPerModel
                             : undefined
                 };
+
+                const exhausted = () =>
+                    state.timeoutFailures >= state.maxTimeoutFailures;
 
                 for (
                     const model of candidates.slice(
@@ -1867,7 +2117,10 @@ let currentUser = null;
                         maxCandidateModels
                     )
                 ) {
-                    if (state.totalCalls >= maxTotalCalls) break;
+                    if (
+                        state.totalCalls >= maxTotalCalls ||
+                        exhausted()
+                    ) break;
 
                     state.attemptedModels.push(model);
 
@@ -1875,7 +2128,7 @@ let currentUser = null;
                         const data = await this.tryModelWithRetries(
                             apiKey,
                             model,
-                            requestBody,
+                            preparedBody,
                             state
                         );
 
@@ -1896,6 +2149,15 @@ let currentUser = null;
                         return data;
                     } catch (error) {
                         lastError = error;
+
+                        if (error?.lexCode === 'NETWORK') {
+                            throw error;
+                        }
+
+                        if (error?.lexCode === 'TIMEOUT') {
+                            state.timeoutFailures += 1;
+                            continue;
+                        }
 
                         console.warn(
                             `Gemini model ${model} exhausted; trying next compatible model.`,
@@ -1925,12 +2187,12 @@ let currentUser = null;
                 }
 
                 // Refresh the model list once in case access changed during the session.
-                if (state.totalCalls < maxTotalCalls) {
+                if (state.totalCalls < maxTotalCalls && !exhausted()) {
                     this.cache.delete(key);
 
-                    const refreshed = await this.candidateModels(
-                        apiKey,
-                        true
+                    const refreshed = this.applyModelPreference(
+                        await this.candidateModels(apiKey, true),
+                        options
                     );
 
                     const untried = refreshed
@@ -1941,7 +2203,10 @@ let currentUser = null;
                         .slice(0, 3);
 
                     for (const model of untried) {
-                        if (state.totalCalls >= maxTotalCalls) break;
+                        if (
+                            state.totalCalls >= maxTotalCalls ||
+                            exhausted()
+                        ) break;
 
                         state.attemptedModels.push(model);
 
@@ -1949,7 +2214,7 @@ let currentUser = null;
                             const data = await this.tryModelWithRetries(
                                 apiKey,
                                 model,
-                                requestBody,
+                                preparedBody,
                                 state
                             );
 
@@ -1966,6 +2231,14 @@ let currentUser = null;
                             return data;
                         } catch (error) {
                             lastError = error;
+
+                            if (error?.lexCode === 'NETWORK') {
+                                throw error;
+                            }
+
+                            if (error?.lexCode === 'TIMEOUT') {
+                                state.timeoutFailures += 1;
+                            }
                         }
                     }
                 }
@@ -1977,6 +2250,22 @@ let currentUser = null;
                     .slice(0, 6)
                     .map(model => this.friendlyModelName(model))
                     .join(', ');
+
+                if (lastError?.lexCode === 'NETWORK') {
+                    const error = new Error(
+                        'Could not reach Gemini. Check your internet connection, then submit the request again.'
+                    );
+                    error.lexCode = 'NETWORK';
+                    throw error;
+                }
+
+                if (lastError?.lexCode === 'TIMEOUT') {
+                    const error = new Error(
+                        `Gemini took too long to respond, so Lex stopped waiting after trying ${state.attemptedModels.length} model${state.attemptedModels.length === 1 ? '' : 's'}. Your work is safe; try again, switch Model speed in AI Settings if available, or shorten the request.`
+                    );
+                    error.lexCode = 'TIMEOUT';
+                    throw error;
+                }
 
                 if (status === 404) {
                     throw new Error(
@@ -2119,7 +2408,9 @@ Be detailed enough that a second model can write an accurate full case digest us
                                 GeminiService.urlContextFallbackModels,
                             maxCandidateModels: 8,
                             maxTotalCalls: 10,
-                            retriesPerModel: 1
+                            retriesPerModel: 1,
+                            applyPreferences: false,
+                            applyModelPreference: false
                         }
                     );
 
@@ -2203,7 +2494,7 @@ Be detailed enough that a second model can write an accurate full case digest us
                 for (let i=0;i<chunks.length;i++) {
                     const chunk=chunks[i], range=this.pageRange(chunk); onProgress(i+1,chunks.length,range);
                     const prompt=`You are an evidence extractor for a Philippine Supreme Court case.\n\nThis is CHUNK ${i+1} OF ${chunks.length}, covering ${range}.\nSubject focus: ${subject||'Not specified'}\nTopic focus: ${topic||'Not specified'}\n\nSTRICT SOURCE RULE: Use ONLY this chunk. Do not use outside knowledge. Do not create the final digest yet. If absent, write \"None in this chunk.\"\n\nCreate a compact CASE EVIDENCE MEMO with: MATERIAL FACTS; PROCEDURAL HISTORY; PARTY ARGUMENTS/CLAIMS; LEGAL ISSUES MENTIONED; SUPREME COURT FINDINGS/REASONING; RULES/DOCTRINES/TESTS/REQUISITES/EXCEPTIONS/PROVISIONS ACTUALLY STATED; DISPOSITION/RESULT; and at most 2 short EXACT EXCERPTS preserving the nearest [PAGE n] marker. Keep party arguments, lower-court findings, and Supreme Court reasoning distinct.\n\nSOURCE CHUNK:\n${chunk}`;
-                    const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.05}});
+                    const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.05}},{applyPreferences:false});
                     memos.push(`===== EVIDENCE CHUNK ${i+1}/${chunks.length} — ${range} =====\n${GeminiService.text(data)}`);
                 }
                 return {context:memos.join('\n\n'),mode:'full_case_chunked',chunkCount:chunks.length,originalCharacters:source.length};
@@ -2215,7 +2506,7 @@ Be detailed enough that a second model can write an accurate full case digest us
                 for (let i=0;i<chunks.length;i++) {
                     const range=this.pageRange(chunks[i]); onProgress(i+1,chunks.length,range);
                     const prompt=`Extract study-worthy legal content from this source chunk for ${purpose}. Use ONLY the chunk. Preserve definitions, general rules, elements/requisites, exceptions, important distinctions, named cases/doctrines, and legally significant examples. Do not add outside law. Be compact but do not omit expressly stated rules.\n\nSOURCE (${range}):\n${chunks[i]}`;
-                    const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.1}});
+                    const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.1}},{applyPreferences:false});
                     notes.push(`SOURCE NOTE ${i+1}/${chunks.length} — ${range}\n${GeminiService.text(data)}`);
                 }
                 return {context:notes.join('\n\n'),mode:'full_material_chunked',chunkCount:chunks.length};
@@ -3261,25 +3552,7 @@ async ocrPdf(file, onProgress = () => {}) {
             },
 
             parseJson(raw) {
-                let text = String(raw || '')
-                    .replace(/^```(?:json)?\s*/i, '')
-                    .replace(/\s*```\s*$/i, '')
-                    .trim();
-                const tryParse = value => {
-                    try { return JSON.parse(value); } catch (_) { return null; }
-                };
-                let parsed = tryParse(text);
-                if (parsed) return parsed;
-                const starts = [text.indexOf('{'), text.indexOf('[')].filter(index => index >= 0);
-                if (starts.length) {
-                    const start = Math.min(...starts);
-                    const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
-                    if (end > start) {
-                        parsed = tryParse(text.slice(start, end + 1));
-                        if (parsed) return parsed;
-                    }
-                }
-                throw new Error('The AI returned an unreadable lesson format. Please try again.');
+                return parseAiJson(raw, 'The AI returned an unreadable lesson format. Please try again.');
             },
 
             async collectSources() {
@@ -3607,7 +3880,7 @@ Return ONLY valid JSON in this exact shape:
                 const planData = await GeminiService.generate(apiKey, {
                     contents: [{ role: 'user', parts: [{ text: planPrompt }] }],
                     generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
-                });
+                }, { applyPreferences: false });
                 const plans = this.normalizePlan(this.parseJson(GeminiService.text(planData)), maxLessons);
                 if (!plans.length) throw new Error('Gemini could not plan any lessons from the available sources.');
 
@@ -4133,7 +4406,8 @@ Return ONLY valid JSON in this exact shape:
                         return `<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(text)}</div>`;
                     }
                     const htmlOut = Security.sanitizeAI(text.replace(/^```html\s*/i, '').replace(/\s*```$/i, ''));
-                    return `<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm">${htmlOut}<div class="mt-3 pt-3 border-t border-slate-100"><button onclick="window.appHandlers.saveTutorAnswerToVault(${index}, 'Ask Lex')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button></div></div>`;
+                    const badge = LexAIUi.badge(entry.meta || {});
+                    return `<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm"><div id="lex-history-answer-${index}">${htmlOut}</div><div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2"><div class="flex flex-wrap items-center gap-3"><button onclick="window.appHandlers.saveTutorAnswerToVault(${index}, 'Ask Lex')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button><button onclick="window.appHandlers.copyAIOutput('lex-history-answer-${index}', this)" class="text-xs font-bold text-slate-500 hover:text-indigo-700"><i class="fas fa-copy mr-1"></i>Copy</button></div>${badge}</div></div>`;
                 }).join('');
                 if (html) {
                     box.innerHTML = html;
@@ -6615,8 +6889,196 @@ const calculateSM2 = (card, quality) => {
     return { interval, repetitions, easeFactor, nextReview };
 };
 
-const cleanAiJsonResponse = (text) => {
-    return text.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
+const repairJsonText = (input) => {
+    const text = String(input ?? '').replace(/^\uFEFF/, '').replace(/\u200B/g, '');
+    let out = '';
+    let inString = false;
+    let escaped = false;
+
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        const next = text[i + 1];
+
+        if (inString) {
+            if (escaped) {
+                out += ch;
+                escaped = false;
+                continue;
+            }
+            if (ch === '\\') {
+                out += ch;
+                escaped = true;
+                continue;
+            }
+            if (ch === '"') {
+                out += ch;
+                inString = false;
+                continue;
+            }
+            if (ch === '\n') { out += '\\n'; continue; }
+            if (ch === '\r') { out += '\\r'; continue; }
+            if (ch === '\t') { out += '\\t'; continue; }
+            const code = ch.charCodeAt(0);
+            if (code < 32) {
+                out += `\\u${code.toString(16).padStart(4, '0')}`;
+                continue;
+            }
+            out += ch;
+            continue;
+        }
+
+        if (ch === '"') {
+            inString = true;
+            out += ch;
+            continue;
+        }
+
+        if (ch === '/' && next === '/') {
+            i += 1;
+            while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
+            continue;
+        }
+
+        if (ch === '/' && next === '*') {
+            i += 2;
+            while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+            i += 1;
+            continue;
+        }
+
+        if (ch === ',') {
+            let look = i + 1;
+            while (look < text.length && /\s/.test(text[look])) look += 1;
+            if (text[look] === '}' || text[look] === ']') continue;
+        }
+
+        if (ch === 'T' || ch === 'F' || ch === 'N') {
+            const literal = text.slice(i).match(/^(True|False|None)\b/);
+            if (literal) {
+                out += literal[1] === 'True' ? 'true' : literal[1] === 'False' ? 'false' : 'null';
+                i += literal[1].length - 1;
+                continue;
+            }
+        }
+
+        out += ch;
+    }
+
+    return out;
+};
+
+const canParseJson = value => {
+    if (!value) return false;
+    try {
+        JSON.parse(value);
+        return true;
+    } catch (_) {
+        return false;
+    }
+};
+
+const balancedJsonSlice = (text, start) => {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let i = start; i < text.length; i += 1) {
+        const ch = text[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') { inString = true; continue; }
+        if (ch === '{' || ch === '[') depth += 1;
+        else if (ch === '}' || ch === ']') {
+            depth -= 1;
+            if (depth === 0) return text.slice(start, i + 1);
+            if (depth < 0) return '';
+        }
+    }
+
+    return '';
+};
+
+const closeTruncatedJson = text => {
+    let inString = false;
+    let escaped = false;
+    const closers = [];
+
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === '{') closers.push('}');
+        else if (ch === '[') closers.push(']');
+        else if (ch === '}' || ch === ']') {
+            if (closers[closers.length - 1] === ch) closers.pop();
+        }
+    }
+
+    let result = text;
+    if (escaped) result = result.slice(0, -1);
+    if (inString) result += '"';
+    while (closers.length) result += closers.pop();
+    return repairJsonText(result);
+};
+
+const cleanAiJsonResponse = text => {
+    let raw = String(text ?? '').replace(/^\uFEFF/, '').replace(/\u200B/g, '').trim();
+    if (!raw) return '';
+
+    const fence = raw.match(/```(?:json|javascript|js)?[ \t]*\r?\n?([\s\S]*?)```/i);
+    if (fence && fence[1] && fence[1].trim()) {
+        raw = fence[1];
+    } else {
+        raw = raw
+            .replace(/^```(?:json|javascript|js)?\s*/i, '')
+            .replace(/\s*```\s*$/i, '');
+    }
+
+    raw = raw.trim();
+    if (!raw) return '';
+
+    const repaired = repairJsonText(repairJsonText(raw));
+    if (canParseJson(repaired)) return repaired;
+
+    const starts = [];
+    for (let i = 0; i < repaired.length && starts.length < 80; i += 1) {
+        if (repaired[i] === '{' || repaired[i] === '[') starts.push(i);
+    }
+
+    for (const start of starts) {
+        const slice = balancedJsonSlice(repaired, start);
+        if (!slice) continue;
+        const candidate = repairJsonText(slice);
+        if (canParseJson(candidate)) return candidate;
+    }
+
+    if (starts.length) {
+        const candidate = closeTruncatedJson(repaired.slice(starts[0]));
+        if (canParseJson(candidate)) return candidate;
+    }
+
+    return repaired;
+};
+
+const parseAiJson = (text, errorMessage = 'The AI returned an unreadable format. Please try again.') => {
+    const cleaned = cleanAiJsonResponse(text);
+    if (!cleaned) throw new Error(errorMessage);
+    try {
+        return JSON.parse(cleaned);
+    } catch (error) {
+        const wrapped = new Error(errorMessage);
+        wrapped.cause = error;
+        throw wrapped;
+    }
 };
         class SavedReviewsView {
             constructor() {
@@ -7895,7 +8357,7 @@ const cleanAiJsonResponse = (text) => {
         }
 
         class ResourcesView {
-            render(){const hasKey=Boolean(localStorage.getItem('gemini_api_key'));return `<div class="max-w-5xl mx-auto pb-24"><div class="mb-6"><h3 class="text-2xl font-black text-slate-800">Resources & Settings</h3><p class="text-sm text-slate-500 mt-1">External legal resources and shared configuration for Lex.</p></div><div class="grid grid-cols-1 md:grid-cols-2 gap-5"><button onclick="window.open('https://' + 'www.ecodalplus.com/ecodals', '_blank')" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:border-blue-300 hover:shadow-md transition"><div class="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"><i class="fas fa-scale-balanced text-xl"></i></div><h4 class="font-black text-slate-800 mt-4">eCodal+ / Codals</h4><p class="text-sm text-slate-500 mt-2">Open the external codal reference in a new tab.</p></button><button onclick="window.appHandlers.openAISettings()" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:border-emerald-300 hover:shadow-md transition"><div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><i class="fas fa-key text-xl"></i></div><h4 class="font-black text-slate-800 mt-4">AI Configuration</h4><p class="text-sm text-slate-500 mt-2">One Gemini API key is shared by Ask Lex, research, dictionary, study, case, doctrine, and material tools.</p><p class="text-xs mt-3 font-bold ${hasKey?'text-emerald-600':'text-amber-600'}">${hasKey?'API key configured':'API key not configured'}</p></button><div class="md:col-span-2 bg-amber-50 border border-amber-200 rounded-2xl p-6"><h4 class="font-black text-amber-900"><i class="fas fa-shield-halved mr-2"></i>Storage Security Updated</h4><p class="text-sm text-amber-900/80 mt-2">Lex V4 no longer stores a Cloudinary API secret in client-side HTML. Uploads use the unsigned preset; privileged signing or permanent deletion belongs on a trusted backend/serverless function.</p></div></div></div>`;}
+            render(){const hasKey=Boolean(localStorage.getItem('gemini_api_key'));return `<div class="max-w-5xl mx-auto pb-24"><div class="mb-6"><h3 class="text-2xl font-black text-slate-800">Resources & Settings</h3><p class="text-sm text-slate-500 mt-1">External legal resources and shared configuration for Lex.</p></div><div class="grid grid-cols-1 md:grid-cols-2 gap-5"><button onclick="window.open('https://' + 'www.ecodalplus.com/ecodals', '_blank')" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:border-blue-300 hover:shadow-md transition"><div class="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"><i class="fas fa-scale-balanced text-xl"></i></div><h4 class="font-black text-slate-800 mt-4">eCodal+ / Codals</h4><p class="text-sm text-slate-500 mt-2">Open the external codal reference in a new tab.</p></button><button onclick="window.appHandlers.openAISettings()" class="text-left bg-white border border-slate-200 rounded-2xl p-6 hover:border-emerald-300 hover:shadow-md transition"><div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><i class="fas fa-key text-xl"></i></div><h4 class="font-black text-slate-800 mt-4">AI Configuration</h4><p class="text-sm text-slate-500 mt-2">One Gemini API key is shared by Ask Lex, research, dictionary, study, case, doctrine, and material tools.</p><p class="text-xs mt-3 font-bold ${hasKey?'text-emerald-600':'text-amber-600'}">${hasKey?'API key configured':'API key not configured'}</p><p class="text-[11px] mt-2 text-slate-500"><i class="fas fa-sliders mr-1"></i>AI Study Profile: <span id="resources-ai-pref-summary">${Security.escapeHTML(LexAIPrefs.summary())}</span></p></button><div class="md:col-span-2 bg-amber-50 border border-amber-200 rounded-2xl p-6"><h4 class="font-black text-amber-900"><i class="fas fa-shield-halved mr-2"></i>Storage Security Updated</h4><p class="text-sm text-amber-900/80 mt-2">Lex V4 no longer stores a Cloudinary API secret in client-side HTML. Uploads use the unsigned preset; privileged signing or permanent deletion belongs on a trusted backend/serverless function.</p></div></div></div>`;}
             init(){}
         }
 
@@ -7905,7 +8367,7 @@ const cleanAiJsonResponse = (text) => {
             init(){this.unsubscribe=AppDB.subscribe('digests',s=>{this.digests=[];s.forEach(r=>this.digests.push(DigestUtils.normalize({id:r.id,...r.data()})));this.digests.sort((a,b)=>(a.title||'').localeCompare(b.title||'',undefined,{sensitivity:'base'}));const e=document.getElementById('recit-case-select');if(e)e.innerHTML=this.digests.length?'<option value="">Select a case…</option>'+this.digests.map(d=>`<option value="${d.id}">${Security.escapeHTML(d.title||'Untitled Case')}</option>`).join(''):'<option value="">No saved cases yet</option>';});}
             start(id){const d=this.digests.find(x=>x.id===id);if(!d)throw new Error('Select a saved case first.');this.active=d;this.index=0;this.questions=[['Facts','Counsel, give me the material facts of the case in chronological order.',d.facts],['Issue','What was the controlling legal issue resolved by the Court?',d.issue],['Ruling','How did the Supreme Court rule on that issue?',d.ruling],['Ratio Decidendi','Why did the Court rule that way? Explain the ratio decidendi.',d.ratioDecidendi],['Doctrine','What controlling doctrine should you remember from this case?',d.doctrine],['Application','How did the Court apply the governing rule to the material facts?',d.supremeCourtApplication]].filter(x=>DigestUtils.text(x[2])).map(x=>({label:x[0],question:x[1],expected:x[2]}));this.renderQuestion();}
             renderQuestion(){const q=this.questions[this.index],w=document.getElementById('case-recit-workspace');if(!q||!w||!this.active)return;w.innerHTML=`<div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"><div class="bg-gradient-to-r from-indigo-700 to-slate-900 text-white p-6"><p class="text-[10px] uppercase tracking-[.2em] text-indigo-200 font-black">${Security.escapeHTML(this.active.title||'Case')}</p><div class="flex items-center justify-between gap-3 mt-2"><h4 class="text-xl font-black">${q.label}</h4><span class="text-xs bg-white/10 px-3 py-1.5 rounded-full">${this.index+1} / ${this.questions.length}</span></div><p class="mt-4 text-indigo-50 leading-relaxed">${q.question}</p></div><div class="p-6"><textarea id="case-recit-answer" rows="7" class="w-full p-4 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Answer as if you were speaking to your professor…"></textarea><div class="flex flex-wrap gap-2 mt-4"><button onclick="window.appHandlers.evaluateCaseRecitation()" id="case-recit-evaluate" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-check-double mr-1"></i>Evaluate</button><button onclick="window.appHandlers.showCaseRecitationModel()" class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-eye mr-1"></i>Model Answer</button><button onclick="window.appHandlers.nextCaseRecitation()" class="ml-auto bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold">Next <i class="fas fa-arrow-right ml-1"></i></button></div><div id="case-recit-feedback" class="mt-5 hidden"></div></div></div>`;}
-            async evaluate(){const q=this.questions[this.index],answer=document.getElementById('case-recit-answer')?.value.trim()||'';if(!q||!answer)throw new Error('Give your answer first.');const words=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),expectedWords=words(q.expected),answerWords=words(answer),hits=[...expectedWords].filter(w=>answerWords.has(w)).length,localScore=expectedWords.size?Math.min(100,Math.round(hits/expectedWords.size*100)):0;StudyEngine.recordAttempt({sourceType:'case_recitation',subjectName:this.active.subject||this.active.subjectName||'General',topic:this.active.topic||q.label,score:localScore,detail:`${this.active.title} — ${q.label}`});const f=document.getElementById('case-recit-feedback'),b=document.getElementById('case-recit-evaluate');if(!f||!b)return;f.classList.remove('hidden');b.disabled=true;b.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Evaluating…';try{const apiKey=localStorage.getItem('gemini_api_key')||'';if(!apiKey){const tok=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),e=tok(q.expected),a=tok(answer),hits=[...e].filter(w=>a.has(w)).length,c=e.size?Math.min(100,Math.round(hits/e.size*100)):0;f.innerHTML=`<div class="p-5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950"><p class="font-black">Local coverage check: ${c}%</p><p class="mt-2">Configure Gemini in Resources → AI Configuration for detailed professor-style feedback.</p></div>`;return;}const prompt=`You are a strict but constructive Philippine law professor conducting recitation. Evaluate the student's answer ONLY against the SAVED CASE DIGEST below. Do not add outside facts or law.\n\nCASE: ${this.active.title}\nAREA: ${q.label}\nQUESTION: ${q.question}\n\nGROUND-TRUTH ANSWER:\n${q.expected}\n\nSTUDENT ANSWER:\n${answer}\n\nGive concise clean-HTML feedback on directness, accuracy, important omissions, and a better 2–4 sentence oral answer. Do not invent beyond the saved digest.`;const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.15}});f.innerHTML=`<div class="p-5 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-slate-800 leading-relaxed">${Security.sanitizeAI(GeminiService.text(data))}</div>`;}catch(e){f.innerHTML=`<div class="p-5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">Evaluation failed: ${Security.escapeHTML(e?.message || String(e))}</div>`;}finally{b.disabled=false;b.innerHTML='<i class="fas fa-check-double mr-1"></i>Evaluate';}}
+            async evaluate(){const q=this.questions[this.index],answer=document.getElementById('case-recit-answer')?.value.trim()||'';if(!q||!answer)throw new Error('Give your answer first.');const words=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),expectedWords=words(q.expected),answerWords=words(answer),hits=[...expectedWords].filter(w=>answerWords.has(w)).length,localScore=expectedWords.size?Math.min(100,Math.round(hits/expectedWords.size*100)):0;StudyEngine.recordAttempt({sourceType:'case_recitation',subjectName:this.active.subject||this.active.subjectName||'General',topic:this.active.topic||q.label,score:localScore,detail:`${this.active.title} — ${q.label}`});const f=document.getElementById('case-recit-feedback'),b=document.getElementById('case-recit-evaluate');if(!f||!b)return;f.classList.remove('hidden');b.disabled=true;b.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Evaluating…';try{const apiKey=localStorage.getItem('gemini_api_key')||'';if(!apiKey){const tok=v=>new Set(String(v||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w=>w.length>4)),e=tok(q.expected),a=tok(answer),hits=[...e].filter(w=>a.has(w)).length,c=e.size?Math.min(100,Math.round(hits/e.size*100)):0;f.innerHTML=`<div class="p-5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-950"><p class="font-black">Local coverage check: ${c}%</p><p class="mt-2">Configure Gemini in Resources → AI Configuration for detailed professor-style feedback.</p></div>`;return;}const prompt=`You are a strict but constructive Philippine law professor conducting recitation. Evaluate the student's answer ONLY against the SAVED CASE DIGEST below. Do not add outside facts or law.\n\nCASE: ${this.active.title}\nAREA: ${q.label}\nQUESTION: ${q.question}\n\nGROUND-TRUTH ANSWER:\n${q.expected}\n\nSTUDENT ANSWER:\n${answer}\n\nGive concise clean-HTML feedback on directness, accuracy, important omissions, and a better 2–4 sentence oral answer. Do not invent beyond the saved digest.`;const data=await GeminiService.generate(apiKey,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.15}});const recitMeta=LexAIUi.meta(data);f.innerHTML=`<div class="p-5 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-slate-800 leading-relaxed"><div id="case-recit-feedback-body">${Security.sanitizeAI(GeminiService.text(data))}</div><div class="mt-3 pt-3 border-t border-indigo-200 flex flex-wrap items-center justify-between gap-2"><button onclick="window.appHandlers.copyAIOutput('case-recit-feedback-body', this)" class="text-xs font-bold text-slate-500 hover:text-indigo-700"><i class="fas fa-copy mr-1"></i>Copy</button>${LexAIUi.badge(recitMeta)}</div></div>`;}catch(e){f.innerHTML=`<div class="p-5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">Evaluation failed: ${Security.escapeHTML(e?.message || String(e))}</div>`;}finally{b.disabled=false;b.innerHTML='<i class="fas fa-check-double mr-1"></i>Evaluate';}}
             showModel(){const q=this.questions[this.index],f=document.getElementById('case-recit-feedback');if(!q||!f)return;f.classList.remove('hidden');f.innerHTML=`<div class="p-5 rounded-xl bg-emerald-50 border border-emerald-200"><p class="text-xs font-black uppercase tracking-widest text-emerald-700 mb-2">Grounded Model Answer</p><p class="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">${Security.escapeHTML(q.expected)}</p></div>`;}
             next(){if(!this.questions.length)return;this.index=(this.index+1)%this.questions.length;this.renderQuestion();}
         }
@@ -8742,7 +9204,7 @@ Evaluate my response strictly against the ALAC framework:
             setLexTutorMode: async (mode) => { LexContextEngine.tutorMode=mode; document.querySelectorAll('.lex-tutor-mode').forEach(b=>b.classList.toggle('active',b.dataset.tutorMode===mode)); const controls=document.getElementById('ask-lex-scope-controls'),subject=document.getElementById('ask-lex-subject'),caseSel=document.getElementById('ask-lex-case'); if(controls)controls.classList.toggle('hidden',mode==='general'); if(subject)subject.classList.toggle('hidden',mode==='case'); if(caseSel)caseSel.classList.toggle('hidden',mode!=='case'); await LexContextEngine.refreshSelectors(); window.appHandlers.refreshLexTutorContext(); },
             refreshLexTutorContext: async () => { const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,''); const label=document.getElementById('ask-lex-context-label'); if(label)label.textContent=ctx.label;}catch(e){console.warn(e);} },
             clearLexTutor: () => { LexContextEngine.tutorHistory=[]; try { localStorage.removeItem('lex_tutor_history_v1'); } catch (_) {} const box=document.getElementById('ask-lex-messages'); if(box)box.innerHTML='<div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-950">New Ask Lex session started.</div>'; },
-            sendLexTutor: async () => { const input=document.getElementById('ask-lex-input'),button=document.getElementById('ask-lex-send'),messages=document.getElementById('ask-lex-messages'),question=input?.value.trim()||''; if(!question)return; const apiKey=localStorage.getItem('gemini_api_key')||''; if(!apiKey){window.appHandlers.openAISettings();return;} const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; messages.insertAdjacentHTML('beforeend',`<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(question)}</div>`); input.value=''; button.disabled=true;button.innerHTML='<i class="fas fa-spinner fa-spin"></i>'; const loadingId='lex-tutor-'+Date.now();messages.insertAdjacentHTML('beforeend',`<div id="${loadingId}" class="lex-ai-msg bg-slate-50 border border-slate-200 rounded-xl rounded-bl-none p-3 text-sm text-slate-500"><i class="fas fa-spinner fa-spin mr-2"></i>Building contextual answer…</div>`);messages.scrollTop=messages.scrollHeight;try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,question);const sourceRule=mode==='case'?`Use ONLY the saved case digest supplied in CONTEXT. If the digest does not support a point, say so.`:mode==='subject'||mode==='bar'?`Prioritize the student's saved Lex context. Clearly distinguish saved-context statements from any general Philippine-law explanation you add. Never invent citations.`:`Answer as a Philippine law-school tutor. Do not invent statutes, cases, citations, or quotations.`;const modeRule=mode==='bar'?`BAR MODE: teach toward issue spotting, legal basis, ALAC application, common traps, and the learner's weak areas. Be concise enough for active review.`:`Teach for understanding and recitation. Simplify language without simplifying away legal qualifications.`;const prompt=`You are LEX, the student's contextual Philippine law-school tutor.\n\nMODE: ${mode.toUpperCase()}\n${sourceRule}\n${modeRule}\n\nCONTEXT LABEL: ${ctx.label}\nCONTEXT:\n${ctx.context||'No saved context supplied.'}\n\nSTUDENT QUESTION:\n${question}\n\nReturn clean basic HTML only. Use short headings and bullets when useful. If the question asks for a rule or doctrine, include a brief Tagalog/Taglish explanation after the English explanation. Never fabricate legal authority.`;const contents=[...LexContextEngine.tutorHistory.slice(-6),{role:'user',parts:[{text:prompt}]}];const data=await GeminiService.generate(apiKey,{contents,generationConfig:{temperature:0.12}});const raw=GeminiService.text(data),html=Security.sanitizeAI(raw.replace(/^```html\s*/i,'').replace(/\s*```$/i,''));const modelNote=data?._lexModel?`<div class="mt-3 text-[10px] text-slate-400"><i class="fas fa-microchip mr-1"></i>${Security.escapeHTML(GeminiService.friendlyModelName(data._lexModel))}${data._lexFallbackUsed?' • automatic fallback used':''}</div>`:'';document.getElementById(loadingId)?.remove();const messageId=LexContextEngine.tutorHistory.length;LexContextEngine.tutorHistory.push({role:'user',parts:[{text:question}]},{role:'model',parts:[{text:raw}]});persistTutorHistory(LexContextEngine.tutorHistory);messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm">${html}${modelNote}<div class="mt-3 pt-3 border-t border-slate-100"><button onclick="window.appHandlers.saveTutorAnswerToVault(${messageId+1}, '${Security.escapeHTML(ctx.label).replace(/'/g,"\\'")}')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button></div></div>`);}catch(e){document.getElementById(loadingId)?.remove();messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">${Security.escapeHTML(e.message)}</div>`);}finally{button.disabled=false;button.innerHTML='<i class="fas fa-paper-plane mr-1"></i>Ask Lex';messages.scrollTop=messages.scrollHeight;} },
+            sendLexTutor: async () => { const input=document.getElementById('ask-lex-input'),button=document.getElementById('ask-lex-send'),messages=document.getElementById('ask-lex-messages'),question=input?.value.trim()||''; if(!question)return; const apiKey=localStorage.getItem('gemini_api_key')||''; if(!apiKey){window.appHandlers.openAISettings();return;} const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; messages.insertAdjacentHTML('beforeend',`<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(question)}</div>`); input.value=''; button.disabled=true;button.innerHTML='<i class="fas fa-spinner fa-spin"></i>'; const loadingId='lex-tutor-'+Date.now();messages.insertAdjacentHTML('beforeend',`<div id="${loadingId}" class="lex-ai-msg bg-slate-50 border border-slate-200 rounded-xl rounded-bl-none p-3 text-sm text-slate-500"><i class="fas fa-spinner fa-spin mr-2"></i>Building contextual answer…</div>`);messages.scrollTop=messages.scrollHeight;try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,question);const sourceRule=mode==='case'?`Use ONLY the saved case digest supplied in CONTEXT. If the digest does not support a point, say so.`:mode==='subject'||mode==='bar'?`Prioritize the student's saved Lex context. Clearly distinguish saved-context statements from any general Philippine-law explanation you add. Never invent citations.`:`Answer as a Philippine law-school tutor. Do not invent statutes, cases, citations, or quotations.`;const modeRule=mode==='bar'?`BAR MODE: teach toward issue spotting, legal basis, ALAC application, common traps, and the learner's weak areas. Be concise enough for active review.`:`Teach for understanding and recitation. Simplify language without simplifying away legal qualifications.`;const prompt=`You are LEX, the student's contextual Philippine law-school tutor.\n\nMODE: ${mode.toUpperCase()}\n${sourceRule}\n${modeRule}\n\nCONTEXT LABEL: ${ctx.label}\nCONTEXT:\n${ctx.context||'No saved context supplied.'}\n\nSTUDENT QUESTION:\n${question}\n\nReturn clean basic HTML only. Use short headings and bullets when useful. If the question asks for a rule or doctrine, include a brief Tagalog/Taglish explanation after the English explanation. Never fabricate legal authority.`;const contents=[...LexContextEngine.tutorHistory.slice(-6),{role:'user',parts:[{text:prompt}]}];const data=await GeminiService.generate(apiKey,{contents,generationConfig:{temperature:0.12}});const raw=GeminiService.text(data),html=Security.sanitizeAI(raw.replace(/^```html\s*/i,'').replace(/\s*```$/i,''));const modelMeta=LexAIUi.meta(data);document.getElementById(loadingId)?.remove();const messageId=LexContextEngine.tutorHistory.length;LexContextEngine.tutorHistory.push({role:'user',parts:[{text:question}]},{role:'model',parts:[{text:raw}],meta:{model:modelMeta.model,label:modelMeta.label,fallback:modelMeta.fallback}});persistTutorHistory(LexContextEngine.tutorHistory);messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm"><div id="lex-live-answer-${messageId}">${html}</div><div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2"><div class="flex flex-wrap items-center gap-3"><button onclick="window.appHandlers.saveTutorAnswerToVault(${messageId+1}, '${Security.escapeHTML(ctx.label).replace(/'/g,"\\'")}')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button><button onclick="window.appHandlers.copyAIOutput('lex-live-answer-${messageId}', this)" class="text-xs font-bold text-slate-500 hover:text-indigo-700"><i class="fas fa-copy mr-1"></i>Copy</button></div>${LexAIUi.badge(modelMeta)}</div></div>`);}catch(e){document.getElementById(loadingId)?.remove();messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">${Security.escapeHTML(e.message)}</div>`);}finally{button.disabled=false;button.innerHTML='<i class="fas fa-paper-plane mr-1"></i>Ask Lex';messages.scrollTop=messages.scrollHeight;} },
             saveTutorAnswerToVault: (index,label='Ask Lex') => { const item=LexContextEngine.tutorHistory[index]; if(!item)return; const html=item.parts?.[0]?.text||''; window.appHandlers.saveToKnowledgeVault({title:`Ask Lex — ${label}`,topic:label,content:Utils.htmlToText(html),sourceType:'ask_lex',sourceLabel:label}); },
 
             // ========================================================
@@ -9382,8 +9844,7 @@ Text:
 ${fullText.substring(0, 12000)}`;
 
             const data = await GeminiService.generate(apiKey, { contents: [{ role: "user", parts: [{ text: prompt }] }] });
-            let jsonString = cleanAiJsonResponse(GeminiService.text(data));
-            const items = JSON.parse(jsonString);
+            const items = parseAiJson(GeminiService.text(data), 'AI could not read the syllabus format. Please try again.');
 
             if (!Array.isArray(items) || items.length === 0) throw new Error('AI could not identify any topics in this syllabus.');
 
@@ -9850,17 +10311,10 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                             }
                         });
 
-                        let raw = GeminiService.text(data)
-                            .replace(/^```json\s*/i, '')
-                            .replace(/\s*```$/i, '')
-                            .trim();
-
-                        let parsed;
-                        try {
-                            parsed = JSON.parse(raw);
-                        } catch (_) {
-                            throw new Error('Lex returned an invalid dictionary draft. Please try again.');
-                        }
+                        const parsed = parseAiJson(
+                            GeminiService.text(data),
+                            'Lex returned an invalid dictionary draft. Please try again.'
+                        );
 
                         setTimeout(() => {
                             window.appHandlers.addVocab({
@@ -10459,6 +10913,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                 localStorage.setItem('gemini_api_key', apiKey); 
                 
                 if (!query) { alert("Please enter a question or topic to search."); return; }
+                window.appHandlers.lastAiSearchQuery = query;
                 
                 btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>'; 
                 const placeholder = document.getElementById('search-placeholder'); if (placeholder) placeholder.remove();
@@ -10516,6 +10971,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     let answerHtml = rawResponse.replace(/^```html\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
                     answerHtml = answerHtml.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>'); // Catch any stray markdown
                     answerHtml = Security.sanitizeAI(answerHtml);
+                    const searchMeta = LexAIUi.meta(data);
                     
                     document.getElementById(`loading-${msgId}`)?.remove();
                     
@@ -10523,14 +10979,14 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     views.ai_search.chatHistory.push({ role: "model", parts: [{ text: rawResponse }] });
                     
                     const plainText = document.createElement('div'); plainText.innerHTML = answerHtml.replace(/<br\s*[\/]?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<li>/gi, '• ').replace(/<\/li>/gi, '\n'); const cleanPlainText = plainText.innerText || plainText.textContent;
-                    const historyIndex = views.ai_search.searchHistory.length; views.ai_search.searchHistory.push({ query: query, answerHtml: answerHtml, plainText: cleanPlainText });
+                    const historyIndex = views.ai_search.searchHistory.length; views.ai_search.searchHistory.push({ query: query, answerHtml: answerHtml, plainText: cleanPlainText, modelMeta: searchMeta });
                     const subjectOptions = '<option value="">Select Notebook...</option>' + views.ai_search.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join('');
                     
                     answerHtml = answerHtml.replace(/<ul>/g, '<ul class="list-disc pl-5 my-3 space-y-2">');
 
-                    output.insertAdjacentHTML('beforeend', `<div class="mb-6 w-full flex justify-start animate-fade-in"><div class="bg-white p-5 rounded-xl rounded-tl-none shadow-sm border border-slate-200 max-w-[95%] text-slate-800 leading-relaxed font-serif text-sm group"><h4 class="font-bold text-blue-600 text-[10px] uppercase tracking-wider mb-3 border-b border-slate-100 pb-2"><i class="fas fa-robot mr-1"></i> Professor Gemini</h4>${answerHtml}<div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity"><select id="save-select-${historyIndex}" class="search-subject-dropdown p-1.5 rounded border border-slate-300 text-xs outline-none focus:ring-1 focus:ring-blue-500 max-w-[150px]">${subjectOptions}</select><button onclick="window.appHandlers.saveAiSearchToVault(${historyIndex})" class="bg-violet-50 text-violet-700 hover:bg-violet-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-vault mr-1"></i> Vault</button><button onclick="window.appHandlers.saveAiSearch(${historyIndex})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-save mr-1"></i> Save to Notes</button></div></div></div>`);
+                    output.insertAdjacentHTML('beforeend', `<div class="mb-6 w-full flex justify-start animate-fade-in"><div class="bg-white p-5 rounded-xl rounded-tl-none shadow-sm border border-slate-200 max-w-[95%] text-slate-800 leading-relaxed font-serif text-sm group"><div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-slate-100 pb-2"><h4 class="font-bold text-blue-600 text-[10px] uppercase tracking-wider"><i class="fas fa-robot mr-1"></i> Professor Gemini</h4>${LexAIUi.badge(searchMeta)}</div><div id="ai-search-answer-${historyIndex}">${answerHtml}</div><div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2 opacity-100 transition-opacity"><select id="save-select-${historyIndex}" class="search-subject-dropdown p-1.5 rounded border border-slate-300 text-xs outline-none focus:ring-1 focus:ring-blue-500 max-w-[150px]">${subjectOptions}</select><button onclick="window.appHandlers.copyAIOutput('ai-search-answer-${historyIndex}', this)" class="bg-slate-50 text-slate-600 hover:bg-slate-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-copy mr-1"></i>Copy</button><button onclick="window.appHandlers.saveAiSearchToVault(${historyIndex})" class="bg-violet-50 text-violet-700 hover:bg-violet-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-vault mr-1"></i> Vault</button><button onclick="window.appHandlers.saveAiSearch(${historyIndex})" class="bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded text-xs font-bold transition shadow-sm"><i class="fas fa-save mr-1"></i> Save to Notes</button></div></div></div>`);
                     output.scrollTop = output.scrollHeight;
-                } catch (error) { document.getElementById(`loading-${msgId}`)?.remove(); output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-start"><div class="p-4 bg-red-50 text-red-700 rounded-xl rounded-tl-none border border-red-200 shadow-sm text-sm">Failed to search: ${Security.escapeHTML(error?.message || String(error))}</div></div>`); output.scrollTop = output.scrollHeight; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Ask Gemini'; }
+                } catch (error) { document.getElementById(`loading-${msgId}`)?.remove(); output.insertAdjacentHTML('beforeend', `<div class="ai-search-error mb-4 w-full flex justify-start"><div class="p-4 bg-red-50 text-red-700 rounded-xl rounded-tl-none border border-red-200 shadow-sm text-sm"><p>Failed to search: ${Security.escapeHTML(error?.message || String(error))}</p><button onclick="window.appHandlers.retryAiSearch()" class="mt-3 bg-white border border-red-200 text-red-700 hover:bg-red-100 px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fas fa-rotate-right mr-1"></i>Retry same question</button></div></div>`); output.scrollTop = output.scrollHeight; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Ask Gemini'; }
             },
             
             formatText: (command, value = null) => { document.execCommand(command, false, value); document.getElementById('note-content-editor').focus(); },
@@ -10639,18 +11095,26 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                         contents: [{ role: "user", parts: [{ text: promptText }] }],
                         generationConfig: { responseMimeType: "application/json" }
                     });
-                    let jsonString = GeminiService.text(data);
-                    jsonString = jsonString.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim(); 
-                    const parsed = JSON.parse(jsonString);
-                    
+                    const parsed = parseAiJson(
+                        GeminiService.text(data),
+                        'Lex could not read the mnemonic output. Please try again.'
+                    );
+                    const acronym = String(parsed?.acronym || parsed?.mnemonic || '').trim();
+                    const story = String(parsed?.story || parsed?.memory_story || '').trim();
+                    if (!acronym && !story) {
+                        throw new Error('Lex returned an empty mnemonic. Please try again.');
+                    }
+                    const mnemMeta = LexAIUi.meta(data);
                     views.mnemonic.generatedTitle = `Mnemonic: ${topic}`; 
-                    views.mnemonic.generatedContent = `ACRONYM:\n${parsed.acronym}\n\nSTORY:\n${parsed.story}\n\nORIGINAL ELEMENTS:\n${elements}`;
+                    views.mnemonic.generatedTopic = topic;
+                    views.mnemonic.generatedMeta = mnemMeta;
+                    views.mnemonic.generatedContent = `ACRONYM:\n${acronym}\n\nSTORY:\n${story}\n\nORIGINAL ELEMENTS:\n${elements}`;
                     
                     const mnEsc = value => Security.escapeHTML(String(value ?? '')).replace(/\\n/g, '<br>').replace(/\n/g, '<br>');
-                    const cleanAcronym = mnEsc(parsed.acronym);
-                    const cleanStory = mnEsc(parsed.story);
+                    const cleanAcronym = mnEsc(acronym);
+                    const cleanStory = mnEsc(story);
 
-                    output.innerHTML = `<div class="mb-6 flex gap-3 items-center bg-white p-4 rounded-xl border border-slate-200 shadow-sm sticky top-0 z-10"><select id="mnem-subject-select" class="flex-1 p-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"><option value="">Select Notebook to Save...</option>${views.mnemonic.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join('')}</select><button onclick="window.appHandlers.saveMnemonic()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap"><i class="fas fa-save mr-1"></i> Save to Notebook</button></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-4"><h4 class="font-bold text-blue-800 text-sm uppercase tracking-wider mb-3"><i class="fas fa-font mr-2"></i> Acronym</h4><p class="text-slate-700 leading-relaxed">${cleanAcronym}</p></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200"><h4 class="font-bold text-amber-600 text-sm uppercase tracking-wider mb-3"><i class="fas fa-book-open mr-2"></i> Memory Story</h4><p class="text-slate-800 leading-relaxed font-serif text-lg">${cleanStory}</p></div>`;
+                    output.innerHTML = `<div class="mb-6 bg-white p-4 rounded-xl border border-slate-200 shadow-sm sticky top-0 z-10"><div class="flex flex-wrap items-center justify-between gap-2 mb-3"><p class="text-xs font-black uppercase tracking-wider text-slate-500"><i class="fas fa-wand-magic-sparkles text-amber-500 mr-1"></i>Generated Mnemonic</p>${LexAIUi.badge(mnemMeta)}</div><div class="flex flex-col sm:flex-row gap-2"><select id="mnem-subject-select" class="flex-1 p-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"><option value="">Select Notebook to Save...</option>${views.mnemonic.subjects.map(s => `<option value="${Security.escapeHTML(s.id)}">${Security.escapeHTML(s.name)}</option>`).join('')}</select><button onclick="window.appHandlers.copyAIOutput('mnem-result-content', this)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold transition whitespace-nowrap"><i class="fas fa-copy mr-1"></i> Copy</button><button onclick="window.appHandlers.saveMnemonicToVault()" class="bg-violet-600 hover:bg-violet-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap"><i class="fas fa-vault mr-1"></i> Save to Vault</button><button onclick="window.appHandlers.saveMnemonic()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition whitespace-nowrap"><i class="fas fa-save mr-1"></i> Save to Notebook</button></div></div><div id="mnem-result-content"><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-4"><h4 class="font-bold text-blue-800 text-sm uppercase tracking-wider mb-3"><i class="fas fa-font mr-2"></i> Acronym</h4><p class="text-slate-700 leading-relaxed">${cleanAcronym || '<span class="text-slate-400">No acronym provided.</span>'}</p></div><div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200"><h4 class="font-bold text-amber-600 text-sm uppercase tracking-wider mb-3"><i class="fas fa-book-open mr-2"></i> Memory Story</h4><p class="text-slate-800 leading-relaxed font-serif text-lg">${cleanStory}</p></div><div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 mt-4"><h4 class="font-bold text-slate-500 text-xs uppercase tracking-wider mb-2"><i class="fas fa-list-check mr-2"></i> Original Elements</h4><p class="text-slate-600 text-sm whitespace-pre-wrap leading-relaxed">${mnEsc(elements)}</p></div></div>`;
                 } catch (error) { output.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg border border-red-200 shadow-sm">Failed to generate: ${Security.escapeHTML(error?.message || String(error))}</div>`; } finally { btn.disabled = false; btn.innerHTML = '<i class="fas fa-magic mr-1"></i> Create Mnemonic'; }
             },
             saveMnemonic: async () => {
@@ -10784,7 +11248,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             [{"subject":"string","provision":"Article number and statute name","recall_question":"1-2 direct recitation questions","codal_text":"exact statutory text or core extract","general_rule":"1-2 sentences","elements":["..."],"elements_mnemonic":"catchy mnemonic","elements_breakdown":["A - ..."],"exceptions":["..."],"exceptions_mnemonic":"mnemonic","exceptions_breakdown":["..."],"ratio_legis":"why the law exists","plain_english":"De Leon-style plain-English explanation","subject_link":"connection to ${subject}"}]
             Do NOT use markdown. Output raw JSON only.`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: promptText }] }] });
-            const list = JSON.parse(cleanAiJsonResponse(GeminiService.text(data)));
+            const list = parseAiJson(GeminiService.text(data), 'Lex could not read the flashcard output. Please try again.');
             const cards = Array.isArray(list) ? list : [list];
             window.appHandlers.codalSession = { command: cmd, subject, topic, title: `${subject} — ${topic} (Flashcards)`, payload: { cards } };
             window.appHandlers.renderCodalFlashcards(cards, { subject, topic, command: cmd });
@@ -10795,7 +11259,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             TOPIC/ARTICLE: ${topic}
             Create ONE realistic bar-style factual problem (2-3 paragraphs) ending with a clear question. Return ONLY raw JSON: {"scenario":"string","question":"string"}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: promptText }] }] });
-            const item = JSON.parse(cleanAiJsonResponse(GeminiService.text(data)));
+            const item = parseAiJson(GeminiService.text(data), 'Lex could not read the scenario output. Please try again.');
             window.appHandlers.codalSession = { command: cmd, subject, topic, title: `${subject} — ${topic} (Bar Scenario)`, payload: item };
             window.appHandlers.renderCodalExam(item, { subject, topic, command: cmd });
             } else if (cmd === 'recite') {
@@ -10805,7 +11269,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             TOPIC/ARTICLE: ${topic}
             Simulate a fierce cold-call recitation. Return ONLY raw JSON: {"question":"first tough question","followups":["follow-up 1","follow-up 2","follow-up 3"]}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: promptText }] }] });
-            const item = JSON.parse(cleanAiJsonResponse(GeminiService.text(data)));
+            const item = parseAiJson(GeminiService.text(data), 'Lex could not read the recitation output. Please try again.');
             window.appHandlers.codalSession = { command: cmd, subject, topic, title: `${subject} — ${topic} (Recitation)`, payload: item };
             window.appHandlers.renderCodalRecite(item.question, 1, { subject, topic, command: cmd });
             } else {
@@ -10816,7 +11280,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             PROVISION B: ${topicB}
             Generate a De Leon distinction matrix with at least 6 rows. Return ONLY raw JSON: {"title_a":"...","title_b":"...","rows":[{"basis":"General Rule","a":"...","b":"..."}]}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: promptText }] }] });
-            const item = JSON.parse(cleanAiJsonResponse(GeminiService.text(data)));
+            const item = parseAiJson(GeminiService.text(data), 'Lex could not read the comparison output. Please try again.');
             window.appHandlers.codalSession = { command: cmd, subject, topic: `${topic} vs ${topicB}`, title: `${subject} — ${topic} vs ${topicB} (Matrix)`, payload: item };
             window.appHandlers.renderCodalCompare(item, { subject, topic: `${topic} vs ${topicB}`, command: cmd });
             }
@@ -10882,7 +11346,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             try {
             const promptText = `You are a strict Philippine Bar Examiner. Evaluate the student's answer using ALAC. Scenario: ${session.payload.scenario} Question: ${session.payload.question} Student answer: ${answer} Return ONLY raw JSON: {"score":8,"answer_comments":"...","legal_basis_comments":"...","application_comments":"...","conclusion_comments":"...","model_answer":"textbook ALAC model answer","next_step":"..."}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: promptText }] }] });
-            const g = JSON.parse(cleanAiJsonResponse(GeminiService.text(data)));
+            const g = parseAiJson(GeminiService.text(data), 'Lex could not read the evaluation. Please try again.');
             StudyEngine.recordAttempt({ sourceType: 'codal_exam', subjectName: session.subject || 'General', topic: session.topic || 'General', score: Number(g.score || 0) * 10, detail: g.next_step || '' });
             result.innerHTML = `<div class="bg-purple-50 border border-purple-200 rounded-xl p-5 text-sm">
             <div class="flex items-center justify-between mb-3"><p class="font-bold text-purple-800"><i class="fas fa-marker mr-1"></i> Examiner's Evaluation</p><span class="text-lg font-black text-purple-700">${Security.escapeHTML(String(g.score ?? '—'))}/10</span></div>
@@ -10937,7 +11401,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
             try {
             const promptText = `You are a fierce Philippine law professor reciting a student. Question: ${session.payload.question} Student answer: ${answer} Return ONLY raw JSON: {"verdict":"PASS / ALMOST / MISS","comments":"...","model_answer":"..."}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: promptText }] }] });
-            const g = JSON.parse(cleanAiJsonResponse(GeminiService.text(data)));
+            const g = parseAiJson(GeminiService.text(data), 'Lex could not read the evaluation. Please try again.');
             const verdictScore = /PASS/i.test(g.verdict || '') ? 85 : /ALMOST/i.test(g.verdict || '') ? 65 : 35;
             StudyEngine.recordAttempt({ sourceType: 'codal_recitation', subjectName: session.subject || 'General', topic: session.topic || 'General', score: verdictScore, detail: g.comments || '' });
             result.innerHTML = `<div class="bg-red-50 border border-red-200 rounded-xl p-5 text-sm"><p class="font-bold text-red-800 mb-2"><i class="fas fa-stamp mr-1"></i> Verdict: ${Security.escapeHTML(g.verdict || '')}</p><p class="text-slate-700">${Security.escapeHTML(g.comments || '')}</p><details class="mt-3"><summary class="cursor-pointer font-bold text-red-700">View Model Answer</summary><p class="mt-2 whitespace-pre-wrap text-slate-700 leading-relaxed">${Security.escapeHTML(g.model_answer || '')}</p></details></div>`;
@@ -11712,7 +12176,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                             contents: [{ role: 'user', parts: [{ text: prompt }] }],
                             generationConfig: { responseMimeType: 'application/json' }
                         });
-                        const parsed = JSON.parse(cleanAiJsonResponse(GeminiService.text(data) || '{}'));
+                        const parsed = parseAiJson(GeminiService.text(data) || '{}', 'Lex could not read the evaluation. Please try again.');
                         const scoreValues = Object.values(parsed.scores || {}).map(Number).filter(Number.isFinite);
                         parsed.overall = scoreValues.length ? Math.round(scoreValues.reduce((sum, value) => sum + value, 0) / (scoreValues.length * 5) * 100) : evaluation.overall;
                         parsed.wordCount = evaluation.wordCount;
@@ -11836,9 +12300,100 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                 document.getElementById('notebook-pages-list')?.classList.remove('mobile-open');
                 document.getElementById('notebook-mobile-backdrop')?.classList.remove('mobile-open');
             },
+            copyAIOutput: (elementId, button) => LexAIUi.copyElement(elementId, button),
+            retryAiSearch: () => {
+                const query = window.appHandlers.lastAiSearchQuery || '';
+                if (!query) return;
+                document.querySelectorAll('#search-output-area .ai-search-error').forEach(el => el.remove());
+                const input = document.getElementById('search-query');
+                if (input) input.value = query;
+                window.appHandlers.performAiSearch();
+            },
+            saveMnemonicToVault: () => {
+                const mnemonic = views.mnemonic;
+                if (!mnemonic.generatedContent) return;
+                window.appHandlers.saveToKnowledgeVault({
+                    title: mnemonic.generatedTitle || 'Mnemonic',
+                    topic: mnemonic.generatedTopic || '',
+                    content: mnemonic.generatedContent,
+                    sourceType: 'mnemonic',
+                    sourceLabel: 'Mnemonic Maker'
+                });
+            },
+            resetAIPreferences: () => {
+                const prefs = LexAIPrefs.save(LexAIPrefs.defaults);
+                const fields = { depth: 'ai-pref-depth', language: 'ai-pref-language', focus: 'ai-pref-focus', modelMode: 'ai-pref-model-mode' };
+                Object.entries(fields).forEach(([key, id]) => {
+                    const field = document.getElementById(id);
+                    if (field) field.value = prefs[key];
+                });
+                const preview = document.getElementById('ai-pref-preview');
+                if (preview) preview.textContent = LexAIPrefs.summary(prefs);
+                const summary = document.getElementById('resources-ai-pref-summary');
+                if (summary) summary.textContent = LexAIPrefs.summary(prefs);
+            },
             openAISettings: () => {
                 const savedKey = localStorage.getItem('gemini_api_key') || '';
-                Modal.show({ title: '<i class="fas fa-key text-amber-500 mr-2"></i>AI Configuration', content: `<div class="space-y-4"><div><label class="block text-sm font-bold text-slate-700 mb-1">Gemini API Key</label><input type="password" id="global-gemini-api-key" value="${Security.escapeHTML(savedKey)}" class="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500" placeholder="Paste your Google AI Studio Gemini key"></div><div class="p-3 rounded-lg bg-blue-50 border border-blue-100 text-xs text-blue-900"><b>One key for all AI tools.</b> Ask Lex, Case Digester, Legal Research, Legal Dictionary, Doctrine Library, Study Lab, Advocacy Lab, and Subject Materials use this shared browser setting.</div></div>`, submitText: 'Save AI Settings', onSubmit: async () => { const key=document.getElementById('global-gemini-api-key').value.trim(); if(key)localStorage.setItem('gemini_api_key',key);else localStorage.removeItem('gemini_api_key'); ['gemini-api-key','review-api-key','search-api-key','tree-api-key','mnem-api-key','advocacy-api-key','material-api-key'].forEach(id=>{const input=document.getElementById(id);if(input)input.value=key;}); } });
+                const prefs = LexAIPrefs.get();
+                const optionsFor = group => Object.entries(LexAIPrefs.options[group])
+                    .map(([value, label]) => `<option value="${value}" ${prefs[group] === value ? 'selected' : ''}>${Security.escapeHTML(label)}</option>`)
+                    .join('');
+                Modal.show({
+                    title: '<i class="fas fa-key text-amber-500 mr-2"></i>AI Configuration',
+                    content: `<div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-bold text-slate-700 mb-1">Gemini API Key</label>
+                            <input type="password" id="global-gemini-api-key" value="${Security.escapeHTML(savedKey)}" class="w-full p-3 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500" placeholder="Paste your Google AI Studio Gemini key">
+                        </div>
+                        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                            <div class="flex items-start justify-between gap-3">
+                                <div>
+                                    <p class="text-sm font-black text-slate-800"><i class="fas fa-sliders text-indigo-600 mr-2"></i>AI Study Profile</p>
+                                    <p class="text-xs text-slate-500 mt-1">Applied across Lex AI tools. Task-specific formats and source-only rules still win.</p>
+                                </div>
+                                <button type="button" onclick="window.appHandlers.resetAIPreferences()" class="text-xs font-bold text-slate-500 hover:text-indigo-700 whitespace-nowrap">Reset</button>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+                                <div>
+                                    <label for="ai-pref-depth" class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Explanation depth</label>
+                                    <select id="ai-pref-depth" class="w-full p-2.5 border border-slate-300 rounded-lg bg-white text-sm outline-none focus:ring-2 focus:ring-indigo-500">${optionsFor('depth')}</select>
+                                </div>
+                                <div>
+                                    <label for="ai-pref-language" class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Language style</label>
+                                    <select id="ai-pref-language" class="w-full p-2.5 border border-slate-300 rounded-lg bg-white text-sm outline-none focus:ring-2 focus:ring-indigo-500">${optionsFor('language')}</select>
+                                </div>
+                                <div>
+                                    <label for="ai-pref-focus" class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Study focus</label>
+                                    <select id="ai-pref-focus" class="w-full p-2.5 border border-slate-300 rounded-lg bg-white text-sm outline-none focus:ring-2 focus:ring-indigo-500">${optionsFor('focus')}</select>
+                                </div>
+                                <div>
+                                    <label for="ai-pref-model-mode" class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Model routing</label>
+                                    <select id="ai-pref-model-mode" class="w-full p-2.5 border border-slate-300 rounded-lg bg-white text-sm outline-none focus:ring-2 focus:ring-indigo-500">${optionsFor('modelMode')}</select>
+                                </div>
+                            </div>
+                            <p class="text-[11px] text-slate-500 mt-3">Current profile: <span id="ai-pref-preview" class="font-bold text-slate-700">${Security.escapeHTML(LexAIPrefs.summary(prefs))}</span></p>
+                        </div>
+                        <div class="p-3 rounded-lg bg-blue-50 border border-blue-100 text-xs text-blue-900"><b>One key for all AI tools.</b> Ask Lex, Case Digester, Legal Research, Legal Dictionary, Doctrine Library, Study Lab, Advocacy Lab, and Subject Materials use this shared browser setting.</div>
+                    </div>`,
+                    submitText: 'Save AI Settings',
+                    onSubmit: async () => {
+                        const key = document.getElementById('global-gemini-api-key').value.trim();
+                        if (key) localStorage.setItem('gemini_api_key', key);
+                        else localStorage.removeItem('gemini_api_key');
+                        ['gemini-api-key', 'review-api-key', 'search-api-key', 'tree-api-key', 'mnem-api-key', 'advocacy-api-key', 'material-api-key'].forEach(id => {
+                            const input = document.getElementById(id);
+                            if (input) input.value = key;
+                        });
+                        const savedPrefs = LexAIPrefs.save({
+                            depth: document.getElementById('ai-pref-depth')?.value,
+                            language: document.getElementById('ai-pref-language')?.value,
+                            focus: document.getElementById('ai-pref-focus')?.value,
+                            modelMode: document.getElementById('ai-pref-model-mode')?.value
+                        });
+                        const summary = document.getElementById('resources-ai-pref-summary');
+                        if (summary) summary.textContent = LexAIPrefs.summary(savedPrefs);
+                    }
+                });
             },
             navigate: (viewId) => { 
                 if (viewId === 'codals') return;
@@ -13198,14 +13753,15 @@ initPomoPosition: () => {
                     }
                 });
             },
-            renderMaterialAssistantResult: (material, title, html, chunks, outputType, suggestedTitle, sectionId) => {
+            renderMaterialAssistantResult: (material, title, html, chunks, outputType, suggestedTitle, sectionId, modelMeta = null) => {
                 const output = document.getElementById('material-assistant-output');
                 if (!output) return;
                 const pages = MaterialUtils.sourcePages(chunks);
                 const sourceLabel = pages.length ? pages.map(page => `p. ${page}`).join(', ') : 'No page references';
                 const safeHtml = Security.sanitizeAI(html);
-                window.appHandlers.currentMaterialOutput = { materialId: material.id, materialTitle: material.title, title: suggestedTitle, html: safeHtml, outputType, sectionId, sourcePages: pages };
-                output.innerHTML = `<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5"><div><p class="text-xs font-bold uppercase tracking-widest text-emerald-600">${Security.escapeHTML(outputType)}</p><h4 class="text-xl font-bold text-slate-800 serif-text mt-1">${Security.escapeHTML(title)}</h4><p class="text-xs text-slate-500 mt-2"><i class="fas fa-file-pdf mr-1"></i>${Security.escapeHTML(material.title)} • Sources: ${Security.escapeHTML(sourceLabel)}</p></div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.saveMaterialOutputToVault()" class="bg-violet-600 hover:bg-violet-700 text-white px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0"><i class="fas fa-vault mr-2"></i>Save to Vault</button><button onclick="window.appHandlers.saveMaterialOutputToNotebook()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0"><i class="fas fa-floppy-disk mr-2"></i>Save to Notebook</button></div></div><div class="material-generated-content prose max-w-none text-sm leading-relaxed text-slate-700">${safeHtml}</div><div class="mt-6 p-4 bg-slate-50 border border-slate-200 rounded-lg"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">Source pages used</p><div class="flex flex-wrap gap-2 mt-2">${pages.length ? pages.map(page => `<span class="bg-white border border-slate-200 px-2 py-1 rounded text-xs text-slate-600">Page ${page}</span>`).join('') : '<span class="text-xs text-slate-400">No page references available.</span>'}</div></div>`;
+                const badge = LexAIUi.badge(modelMeta || {});
+                window.appHandlers.currentMaterialOutput = { materialId: material.id, materialTitle: material.title, title: suggestedTitle, html: safeHtml, outputType, sectionId, sourcePages: pages, modelMeta };
+                output.innerHTML = `<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5"><div><p class="text-xs font-bold uppercase tracking-widest text-emerald-600">${Security.escapeHTML(outputType)}</p><h4 class="text-xl font-bold text-slate-800 serif-text mt-1">${Security.escapeHTML(title)}</h4><p class="text-xs text-slate-500 mt-2"><i class="fas fa-file-pdf mr-1"></i>${Security.escapeHTML(material.title)} • Sources: ${Security.escapeHTML(sourceLabel)}</p>${badge ? `<div class="mt-2">${badge}</div>` : ''}</div><div class="flex flex-wrap gap-2"><button onclick="window.appHandlers.copyAIOutput('material-assistant-content', this)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0"><i class="fas fa-copy mr-2"></i>Copy</button><button onclick="window.appHandlers.saveMaterialOutputToVault()" class="bg-violet-600 hover:bg-violet-700 text-white px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0"><i class="fas fa-vault mr-2"></i>Save to Vault</button><button onclick="window.appHandlers.saveMaterialOutputToNotebook()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0"><i class="fas fa-floppy-disk mr-2"></i>Save to Notebook</button></div></div><div id="material-assistant-content" class="material-generated-content prose max-w-none text-sm leading-relaxed text-slate-700">${safeHtml}</div><div class="mt-6 p-4 bg-slate-50 border border-slate-200 rounded-lg"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">Source pages used</p><div class="flex flex-wrap gap-2 mt-2">${pages.length ? pages.map(page => `<span class="bg-white border border-slate-200 px-2 py-1 rounded text-xs text-slate-600">Page ${page}</span>`).join('') : '<span class="text-xs text-slate-400">No page references available.</span>'}</div></div>`;
             },
 
             askSubjectMaterial: async (id) => {
@@ -13231,14 +13787,16 @@ initPomoPosition: () => {
         if (!chunks.length) throw new Error('No searchable PDF text is available. The file may be scanned or extraction may have failed.');
 
         let html;
+        let aiMeta = null;
         if (apiKey) {
             const prompt = `You are a Philippine law professor's discussion assistant. Answer the student's question using ONLY the supplied PDF excerpts. Do not use outside knowledge. If the answer is not found, clearly say that it cannot be located in the selected material. Give a direct recitation-ready answer, then the legal basis or explanation, and cite source pages in square brackets such as [p. 12]. Use clean basic HTML only.\n\nQUESTION:\n${question}\n\nPDF EXCERPTS:\n${MaterialUtils.context(material, chunks)}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: prompt }] }] });
             html = GeminiService.text(data) || '';
+            aiMeta = LexAIUi.meta(data);
         } else {
             html = `<div class="p-4 bg-amber-50 border border-amber-200 rounded-lg"><b>Relevant passages found:</b><p class="mt-2">Add a Gemini API key for a synthesized answer. For now, review the extracted passages below.</p></div>${chunks.map(chunk => `<blockquote><b>${MaterialUtils.pageLabel(chunk)}</b><br>${Security.escapeHTML(Utils.excerpt(chunk.text, 1800))}</blockquote>`).join('')}`;
         }
-        window.appHandlers.renderMaterialAssistantResult(material, 'Answer from Selected Material', html, chunks, 'Material Q&A', `Material Q&A — ${question.slice(0, 70)}`, 'class_notes');
+        window.appHandlers.renderMaterialAssistantResult(material, 'Answer from Selected Material', html, chunks, 'Material Q&A', `Material Q&A — ${question.slice(0, 70)}`, 'class_notes', aiMeta);
         await window.appHandlers.saveMaterialChatTurn(material, question, html, chunks);
     } catch (error) {
         output.innerHTML = `<div class="p-5 bg-red-50 border border-red-200 text-red-700 rounded-xl">${Security.escapeHTML(error.message)}</div>`;
@@ -13270,14 +13828,16 @@ generateMaterialNotes: async (id) => {
         if (!chunks.length) throw new Error('No searchable text is available for this PDF.');
 
         let html;
+        let aiMeta = null;
         if (apiKey) {
             const prompt = `Create ${style} law-school notes on "${topic}" using ONLY the supplied PDF excerpts. Organize the notes with: topic overview; governing provisions; general rules; elements or requisites; exceptions and qualifications; important distinctions; cases or examples stated in the material; possible professor emphasis; and a concise personal-review summary. Preserve uncertainty and do not invent provisions or cases. Add page citations in square brackets after important statements. Return clean basic HTML only.\n\nPDF EXCERPTS:\n${MaterialUtils.context(material, chunks)}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: prompt }] }] });
             html = GeminiService.text(data) || '';
+            aiMeta = LexAIUi.meta(data);
         } else {
             html = `<h2>${Security.escapeHTML(topic)}</h2><p><b>Extracted outline (AI synthesis unavailable):</b></p>${chunks.map(chunk => `<h3>${MaterialUtils.pageLabel(chunk)}</h3><p>${Security.escapeHTML(Utils.excerpt(chunk.text, 2200))}</p>`).join('')}`;
         }
-        window.appHandlers.renderMaterialAssistantResult(material, `${topic} — Generated Notes`, html, chunks, 'Generated Notes', `Material Notes — ${topic}`, 'class_notes');
+        window.appHandlers.renderMaterialAssistantResult(material, `${topic} — Generated Notes`, html, chunks, 'Generated Notes', `Material Notes — ${topic}`, 'class_notes', aiMeta);
     } catch (error) {
         output.innerHTML = `<div class="p-5 bg-red-50 border border-red-200 text-red-700 rounded-xl">${Security.escapeHTML(error.message)}</div>`;
     } finally { button.disabled = false; button.innerHTML = '<i class="fas fa-wand-magic-sparkles mr-2"></i>Generate Notes'; }
@@ -13307,14 +13867,16 @@ generateMaterialQuestions: async (id) => {
         if (!chunks.length) throw new Error('No searchable text is available for this PDF.');
 
         let html;
+        let aiMeta = null;
         if (apiKey) {
             const prompt = `Using ONLY the supplied PDF excerpts, prepare 15 ${style} law-school recitation questions about "${topic}". Include a balanced mix of definitions, enumerations, legal bases, rules and exceptions, distinctions, short hypotheticals, ALAC application questions, and strict follow-up questions when supported by the material. For every question, provide a concise suggested answer and cite the supporting page. Do not invent authorities not in the excerpts. Return clean HTML using numbered headings or an ordered list.\n\nPDF EXCERPTS:\n${MaterialUtils.context(material, chunks)}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: prompt }] }] });
             html = GeminiService.text(data) || '';
+            aiMeta = LexAIUi.meta(data);
         } else {
             html = `<h2>Possible Recitation Questions — ${Security.escapeHTML(topic)}</h2><ol><li>State and explain the principal rule discussed in the selected pages.</li><li>What are the elements or requisites stated in the material?</li><li>What exceptions or qualifications are identified?</li><li>Distinguish the closely related concepts discussed in the reading.</li><li>Apply the rule to a short hypothetical using ALAC.</li></ol><h3>Source passages for preparation</h3>${chunks.map(chunk => `<p><b>${MaterialUtils.pageLabel(chunk)}:</b> ${Security.escapeHTML(Utils.excerpt(chunk.text, 1000))}</p>`).join('')}`;
         }
-        window.appHandlers.renderMaterialAssistantResult(material, `${topic} — Possible Professor Questions`, html, chunks, 'Recitation Questions', `Recitation Questions — ${topic}`, 'recitation');
+        window.appHandlers.renderMaterialAssistantResult(material, `${topic} — Possible Professor Questions`, html, chunks, 'Recitation Questions', `Recitation Questions — ${topic}`, 'recitation', aiMeta);
     } catch (error) {
         output.innerHTML = `<div class="p-5 bg-red-50 border border-red-200 text-red-700 rounded-xl">${Security.escapeHTML(error.message)}</div>`;
     } finally { button.disabled = false; button.innerHTML = '<i class="fas fa-question mr-2"></i>Generate Questions'; }
@@ -13672,11 +14234,7 @@ ${candidateCatalog}`;
                         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
                     });
 
-                    const rankingText = (GeminiService.text(rankingData) || '')
-                        .replace(/^```json\s*/i, '')
-                        .replace(/```\s*$/i, '')
-                        .trim();
-                    const ranking = JSON.parse(rankingText);
+                    const ranking = parseAiJson(GeminiService.text(rankingData), 'Lex could not read the material ranking.');
                     const ids = Array.isArray(ranking?.selected)
                         ? ranking.selected.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= rankingCandidates.length)
                         : [];
@@ -13775,6 +14333,7 @@ Begin the legal discussion now.`;
                     <div>
                         <h3 class="font-bold text-slate-800 text-lg">Provision Analysis</h3>
                         <p class="text-xs text-slate-500 mt-1">Subject: ${Security.escapeHTML(subjectName)} · ${usedSources.length ? `${usedSources.length} uploaded source${usedSources.length === 1 ? '' : 's'} selected` : 'uploaded materials searched; no matching excerpt selected'}</p>
+                        <div id="provision-analysis-model" class="mt-1"></div>
                     </div>
                     <button onclick="this.closest('.fixed').remove()" class="text-slate-400 hover:text-red-500 transition"><i class="fas fa-times"></i></button>
                 </div>
@@ -13787,6 +14346,9 @@ Begin the legal discussion now.`;
                 </div>
                 <div class="px-6 py-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-3 flex-shrink-0">
                     <button onclick="this.closest('.fixed').remove()" class="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg text-sm font-medium transition">Close</button>
+                    <button id="copy-provision-analysis" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-bold transition shadow-sm">
+                        <i class="fas fa-copy mr-1"></i>Copy
+                    </button>
                     <button id="save-provision-analysis" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold transition shadow-sm">
                         Save to Codal Provisions
                     </button>
@@ -13817,12 +14379,19 @@ Begin the legal discussion now.`;
                     ? `<h2>Source Materials Used</h2><ul>${usedSources.map(s => `<li>${Security.escapeHTML(s.title)}${s.pages.length ? ` — pp. ${s.pages.join(', ')}` : ''}</li>`).join('')}</ul>`
                     : `<h2>Source Materials Search</h2><p>The uploaded materials for this subject were searched, but no sufficiently relevant searchable excerpt was selected for this provision.</p>`;
 
+                const analysisMeta = LexAIUi.meta(data);
                 window.appHandlers.currentProvisionAnalysis = {
                     title: safeTitleForSave,
                     content: `<div class="note-template-block">${resultHtml}${sourcesNoteBlock}</div>`,
                     provision: provisionText,
-                    sources: usedSources
+                    sources: usedSources,
+                    modelMeta: analysisMeta
                 };
+
+                const modelBadgeHost = document.getElementById('provision-analysis-model');
+                if (modelBadgeHost) modelBadgeHost.innerHTML = LexAIUi.badge(analysisMeta);
+                const copyProvisionBtn = document.getElementById('copy-provision-analysis');
+                if (copyProvisionBtn) copyProvisionBtn.onclick = () => LexAIUi.copyElement(document.getElementById('provision-analysis-content'), copyProvisionBtn);
 
                 const contentDiv = document.getElementById('provision-analysis-content');
                 contentDiv.innerHTML = `${sourcesHtml}<div class="material-generated-content prose max-w-none text-sm leading-relaxed text-slate-700">${resultHtml}</div>`;
@@ -16676,10 +17245,10 @@ OUTPUT RULES:
                 apiKey,
                 digestRequest
             );
-        let jsonString = GeminiService.text(data).replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
-        let parsedDigest;
-        try { parsedDigest = JSON.parse(jsonString); }
-        catch (_) { throw new Error('AI returned invalid JSON. Please try again.'); }
+        const parsedDigest = parseAiJson(
+            GeminiService.text(data),
+            'AI returned an unreadable digest format. Please try again.'
+        );
 
         const grNo = DigestUtils.text(parsedDigest.gr_no);
         const facts = DigestUtils.text(parsedDigest.facts) || 'Not found.';
@@ -16930,8 +17499,10 @@ generateReview: async () => {
         });
 
         /* --- 3. JSON PARSING & DATA PREP --- */
-        const jsonString = cleanAiJsonResponse(GeminiService.text(data));
-        let parsedData = JSON.parse(jsonString);
+        const parsedData = parseAiJson(
+            GeminiService.text(data),
+            'AI returned an unreadable review format. Please try again.'
+        );
 
         // Enhance flashcard data with SRS (Space Repetition System) parameters
        if (mode === 'recit') {
