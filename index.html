@@ -145,6 +145,29 @@
   .subject-master-reviewer .rev-link-badge.rev-link-strong { background: #dcfce7; color: #166534; }
   .subject-master-reviewer .rev-match-reason { color: #475569; font-size: .8rem; }
   .subject-master-reviewer .rev-derived, .subject-master-reviewer .rev-guidance { color: #64748b; font-size: .85rem; }
+  .subject-master-reviewer .genius-reviewer .rev-section { font-family: 'Merriweather', serif; font-size: 1.2rem; font-weight: 700; color: #312e81; margin: 1.4rem 0 .65rem; padding-bottom: .35rem; border-bottom: 2px solid #c7d2fe; }
+  .subject-master-reviewer .rev-ai-block { border: 1px solid #e2e8f0; border-radius: .85rem; padding: 1rem 1.15rem; background: #fff; margin: .65rem 0 1rem; }
+  .subject-master-reviewer .rev-ai-overview { background: linear-gradient(180deg, #eef2ff 0%, #ffffff 9rem); border-color: #c7d2fe; }
+  .subject-master-reviewer .rev-ai-block h3 { font-family: 'Merriweather', serif; font-size: 1.05rem; font-weight: 700; color: #1e293b; margin: 1.15rem 0 .4rem; }
+  .subject-master-reviewer .rev-ai-block h4 { font-size: .92rem; font-weight: 800; color: #3730a3; margin: 1.1rem 0 .35rem; padding-left: .55rem; border-left: 3px solid #818cf8; }
+  .subject-master-reviewer .rev-ai-block h5 { font-size: .85rem; font-weight: 800; color: #4338ca; margin: .9rem 0 .3rem; }
+  .subject-master-reviewer .rev-ai-block p { font-size: .92rem; line-height: 1.68; color: #334155; margin: 0 0 .65rem; text-align: justify; }
+  .subject-master-reviewer .rev-ai-block ul, .subject-master-reviewer .rev-ai-block ol { margin: .35rem 0 .8rem; padding-left: 1.45rem; }
+  .subject-master-reviewer .rev-ai-block ul { list-style: disc; }
+  .subject-master-reviewer .rev-ai-block ol { list-style: decimal; }
+  .subject-master-reviewer .rev-ai-block li { font-size: .92rem; line-height: 1.62; color: #334155; margin-bottom: .3rem; }
+  .subject-master-reviewer .rev-ai-block li::marker { color: #6366f1; font-weight: 700; }
+  .subject-master-reviewer .rev-ai-block strong { color: #0f172a; }
+  .subject-master-reviewer .rev-ai-block blockquote { margin: .65rem 0 .9rem; padding: .65rem .85rem; border-left: 4px solid #818cf8; background: #eef2ff; border-radius: 0 .5rem .5rem 0; color: #312e81; }
+  .subject-master-reviewer .rev-ai-block table { width: 100%; border-collapse: collapse; margin: .75rem 0 1rem; font-size: .86rem; }
+  .subject-master-reviewer .rev-ai-block th, .subject-master-reviewer .rev-ai-block td { border: 1px solid #cbd5e1; padding: .5rem .6rem; vertical-align: top; text-align: left; }
+  .subject-master-reviewer .rev-ai-block th { background: #eef2ff; color: #312e81; font-weight: 800; }
+  .subject-master-reviewer .rev-ai-block details { margin: .5rem 0; border: 1px solid #e2e8f0; border-radius: .55rem; padding: .55rem .7rem; background: #f8fafc; }
+  .subject-master-reviewer .rev-ai-block summary { cursor: pointer; font-weight: 700; color: #3730a3; }
+  .subject-master-reviewer .rev-ai-sources { font-size: .78rem; color: #475569; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: .55rem; padding: .5rem .7rem; margin: .4rem 0 .2rem; }
+  .subject-master-reviewer .rev-appendix { margin-top: 1.5rem; padding-top: .5rem; border-top: 2px solid #e2e8f0; }
+  .subject-master-reviewer .rev-note { margin: .5rem 0; padding: .65rem .8rem; background: #f8fafc; border-left: 3px solid #94a3b8; border-radius: 0 .5rem .5rem 0; }
+  .subject-master-reviewer .rev-note h4 { margin: .1rem 0 .35rem; font-size: .88rem; color: #334155; }
 
   /* V2.5 Responsive Workspace */
   :root {
@@ -3672,6 +3695,12 @@ async ocrPdf(file, onProgress = () => {}) {
             }
         };
 
+        const LexGenius = {
+            persona: `You are LEX GENIUS — an elite Philippine law professor, bar-review author, and instructional editor. You think before writing: identify the doctrinal structure, controlling rule, policy rationale, leading cases, exceptions, and the exact confusion students face. Then you teach with precision and clarity, using contrasts, worked applications, and exam-aware framing. You never trade legal accuracy for style or filler.`,
+            accuracyRule: `Use Philippine law and well-established Supreme Court doctrine. Never fabricate statutes, articles, sections, case names, G.R. numbers, dates, ponentes, doctrines, quotations, or page references. If an exact citation cannot be reliably recalled, omit the citation or say it needs verification.`,
+            htmlRule: `Return clean semantic HTML using only <h3>, <h4>, <p>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>, <table>, <thead>, <tbody>, <tr>, <th>, <td>, <details>, and <summary>. No Markdown, no backticks, no code fences, no <html>/<body> wrapper, no inline CSS, and no script/style tags.`
+        };
+
         // ============================================================
         // SUBJECT LESSONS — ADVANCE READING FROM MATERIALS + SYLLABUS
         // ============================================================
@@ -3686,7 +3715,7 @@ async ocrPdf(file, onProgress = () => {}) {
                     <div class="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
                         <div class="bg-gradient-to-r from-rose-700 to-slate-900 px-6 py-5 text-white">
                             <p class="text-[10px] uppercase tracking-[.22em] text-rose-200 font-black">Subject Lessons</p>
-                            <h3 class="text-xl font-black mt-1">Preparing Advance Reading</h3>
+                            <h3 class="text-xl font-black mt-1">Preparing Genius Lessons</h3>
                         </div>
                         <div class="p-6">
                             <p id="lesson-progress-label" class="font-bold text-slate-700">Preparing lesson sources…</p>
@@ -3870,9 +3899,15 @@ async ocrPdf(file, onProgress = () => {}) {
                     heading: base.heading || extra.heading || '',
                     provision: base.provision || extra.provision || '',
                     generalRule: this.mergeTextBlock(base.generalRule, extra.generalRule, 8000),
+                    whyItMatters: this.mergeTextBlock(base.whyItMatters, extra.whyItMatters, 3200),
+                    plainLanguage: this.mergeTextBlock(base.plainLanguage, extra.plainLanguage, 2800),
                     elements: this.mergeItemLists(base.elements, extra.elements, item => `${item.title || ''}|${item.explanation || ''}`),
                     exceptions: this.mergeItemLists(base.exceptions, extra.exceptions, item => `${item.title || ''}|${item.basis || ''}|${item.text || ''}`),
                     exceptionsToExceptions: this.mergeItemLists(base.exceptionsToExceptions, extra.exceptionsToExceptions, item => `${item.title || ''}|${item.basis || ''}|${item.text || ''}`),
+                    distinctions: this.mergeItemLists(base.distinctions, extra.distinctions, item => `${item.title || ''}|${item.explanation || ''}`),
+                    analysisFramework: this.mergeItemLists(base.analysisFramework, extra.analysisFramework, item => `${item.title || ''}|${item.explanation || ''}`),
+                    commonTraps: this.mergeItemLists(base.commonTraps, extra.commonTraps, item => String(item || '')),
+                    checkYourself: this.mergeItemLists(base.checkYourself, extra.checkYourself, item => `${item.question || ''}|${item.answer || ''}`),
                     codalText: this.mergeTextBlock(base.codalText, extra.codalText, 12000),
                     illustrations: this.mergeItemLists(base.illustrations, extra.illustrations, item => `${item.title || ''}|${item.situation || ''}|${item.answer || ''}|${item.application || ''}`),
                     relatedProvisions: this.mergeItemLists(base.relatedProvisions, extra.relatedProvisions, item => `${item.label || ''}|${item.description || ''}|${item.application || ''}`),
@@ -4140,6 +4175,41 @@ async ocrPdf(file, onProgress = () => {}) {
                 const exceptions = this.normalizeRuleItems(src.exceptions);
                 const exceptionsToExceptions = this.normalizeRuleItems(src.exceptionsToExceptions || src.exceptions_to_exceptions);
 
+                const whyItMatters = this.cleanText(src.whyItMatters || src.why_it_matters || src.policyRationale || src.purpose || '', 3200);
+                const plainLanguage = this.cleanText(src.plainLanguage || src.plain_language || src.simpleExplanation || src.tagalogExplanation || '', 2800);
+
+                const distinctions = this.asList(src.distinctions || src.comparisons || src.keyDistinctions || src.key_distinctions).slice(0, 5).map(item => {
+                    if (typeof item === 'string') return { title: '', explanation: this.cleanText(item, 1400) };
+                    const record = item || {};
+                    return {
+                        title: this.cleanInline(record.title || record.topic || record.between || record.name || '', 180),
+                        explanation: this.cleanText(record.explanation || record.text || record.distinction || record.rule || '', 1800)
+                    };
+                }).filter(item => item.title || item.explanation);
+
+                const analysisFramework = this.asList(src.analysisFramework || src.analysis_framework || src.issueSpottingFramework || src.steps).slice(0, 8).map(item => {
+                    if (typeof item === 'string') return { title: '', explanation: this.cleanText(item, 1000) };
+                    const record = item || {};
+                    return {
+                        title: this.cleanInline(record.title || record.step || record.name || '', 200),
+                        explanation: this.cleanText(record.explanation || record.text || record.description || '', 1200)
+                    };
+                }).filter(item => item.title || item.explanation);
+
+                const commonTraps = this.asList(src.commonTraps || src.common_traps || src.traps || src.misconceptions).map(item => {
+                    if (typeof item === 'string') return this.cleanText(item, 1000);
+                    const record = item || {};
+                    return this.cleanText(record.text || record.trap || record.title || record.explanation || '', 1000);
+                }).filter(Boolean).slice(0, 6);
+
+                const checkYourself = this.asList(src.checkYourself || src.check_yourself || src.selfCheck || src.recallQuestions).map(item => {
+                    const record = typeof item === 'string' ? { question: item } : (item || {});
+                    return {
+                        question: this.cleanText(record.question || record.q || record.prompt || '', 900),
+                        answer: this.cleanText(record.answer || record.modelAnswer || record.a || '', 2400)
+                    };
+                }).filter(item => item.question && item.answer).slice(0, 4);
+
                 const illustrations = this.asList(src.illustrations || src.illustration || src.examples).slice(0, 4).map(item => {
                     if (typeof item === 'string') return { title: '', situation: this.cleanText(item, 1800), answer: '', application: '' };
                     const record = item || {};
@@ -4189,9 +4259,15 @@ async ocrPdf(file, onProgress = () => {}) {
                     heading,
                     provision,
                     generalRule,
+                    whyItMatters,
+                    plainLanguage,
                     elements,
                     exceptions,
                     exceptionsToExceptions,
+                    distinctions,
+                    analysisFramework,
+                    commonTraps,
+                    checkYourself,
                     codalText: this.cleanText(src.codalText || src.codal_text || src.provisionText || '', 6000),
                     illustrations,
                     relatedProvisions,
@@ -4209,7 +4285,9 @@ async ocrPdf(file, onProgress = () => {}) {
             },
 
             buildLessonPrompt({ subjectName, plan, focus, syllabusBlock, lessonContext }) {
-                return `You are an expert Philippine law professor writing an advance-reading lesson for a law student before class.
+                return `${LexGenius.persona}
+
+TASK: Write an advance-reading lesson that makes a law student genuinely understand this provision — the way an exceptional law professor would explain it before class: clear enough for a first reading, rigorous enough for recitation and the bar, and honest about what the sources do and do not establish.
 
 SUBJECT: ${subjectName || 'Law Subject'}
 LESSON HEADING: ${plan.heading}
@@ -4223,24 +4301,35 @@ ${syllabusBlock || '(none)'}
 UPLOADED MATERIAL EXCERPTS:
 ${lessonContext || '(no matching excerpt — rely on accurate Philippine law and clearly note verification where uncertain)'}
 
+SOURCE PRIORITY:
+- Use the uploaded excerpts first for emphasis, coverage, examples, and page citations. When you rely on a supplied excerpt, cite it in the relevant field or sourceNote using the exact SOURCE title and page label shown, e.g. [Obligations and Contracts Reviewer, p. 42]. Never invent a page label or claim an excerpt says something it does not.
+- If the excerpts do not cover a point, you may rely on accurate general Philippine law and well-established Supreme Court jurisprudence outside the material, but never present outside-material content as if it came from the uploaded excerpts. Label supplemental points "Outside the uploaded materials (general Philippine law)" where appropriate.
+- Uploaded materials do not override controlling Philippine law or Supreme Court jurisprudence. If they conflict, follow controlling law and briefly explain the difference.
+
 THE STUDENT NEEDS:
-- General Rule: the controlling rule in clear, exam-ready terms.
-- Elements: requisites/elements/conditions, each with a short explanation. Return [] only if the provision truly has no elements.
+- General Rule: the controlling rule in clear, exam-ready terms, including the essential qualifications.
+- Why It Matters: the policy, purpose, or practical logic behind the rule — explain why the law draws the line where it does so the student remembers the rule by understanding it.
+- Plain Language: a short natural English + Tagalog/Taglish explanation of the provision as if explaining it across a table to a bright first-year student; keep every legal qualification accurate.
+- Elements: requisites/elements/conditions, each with a short explanation of what must be shown. Return [] only if the provision truly has no elements.
 - Exceptions: recognized exceptions, if any. Each needs title, basis, and text. Return [] if none.
 - Exceptions to Exceptions: situations where an exception itself does not apply, if any. Each needs title, basis, and text. Return [] if none.
-- Illustrations: 1-2 practical situations applying the doctrine. Each needs situation, answer, and application explaining rule -> elements -> conclusion.
-- Related Provisions: genuinely related rules, laws, or issuances, each with a label, short description, and how it applies to this lesson.
+- Key Distinctions: 1-3 crisp comparisons that prevent confusion (for example rule vs. exception, or related concepts), each with a title and explanation. Return [] if none are useful.
+- Illustrations: 1-2 practical situations applying the doctrine. Make them concrete and, where useful, include a non-obvious twist. Each needs situation, answer, and application explaining rule -> elements -> conclusion.
+- Analysis Framework: 3-6 ordered steps teaching how to spot and answer a provision-based problem (what to look for in the facts, what to test, and how to conclude). Return [] only if not meaningful.
+- Common Traps: 3-5 specific mistakes students make in recitation or exams, and how to avoid each. Return [] only if none.
+- Related Provisions: genuinely related rules, laws, or issuances, each with a label, short description, and how it applies to this lesson. Return [] if none.
 - Codal Text: exact or closest reliable text of the provision for the collapsible "Read the codal text". If you cannot state it reliably, write "Verify the exact wording against the official codal."
 - Enumeration Drill: 1-2 recitation drills for the key enumerations (elements, exceptions, requisites), each with title, provision, items, and memoryAid. Return [] if there is nothing enumerable.
-- Key Points: 2-5 concise bullet takeaways.
-- Memory Aid: one short mnemonic or recall cue, or "" if none.
-- Source Note: one short sentence naming the uploaded material(s) actually used, or "" if none. Never claim a source says something it does not.
+- Check Yourself: 2-4 exam-style or recitation questions with concise model answers that test understanding, issue spotting, and application. Return [] only if not meaningful.
+- Key Points: 4-6 concise bullet takeaways.
+- Memory Aid: one short mnemonic, contrast, or mental model, or "" if none.
+- Source Note: one short sentence naming the uploaded material(s) and page labels actually used, plus any outside law used (labeled as outside the uploaded materials), or "" if none. Never claim a source says something it does not.
 
-ACCURACY AND STYLE RULES:
-1. Use Philippine law and well-established Supreme Court doctrine. Never fabricate cases, G.R. numbers, dates, ponentes, or quotations. If an authority is uncertain, omit the citation or say "verify".
-2. Prefer the uploaded excerpts for the lesson's emphasis, examples, and coverage; never contradict controlling law. If the excerpts do not cover a required point, you may rely on accurate Philippine law and jurisprudence outside the material, but never present outside-material content as if it came from the uploaded excerpts.
-3. Plain text only inside JSON values: no HTML, no Markdown symbols (no **, #, or backticks). Newlines inside longer strings are allowed.
-4. Be accurate and concise enough for advance reading; this is not a treatise.
+ACCURACY AND GENIUS STYLE RULES:
+1. ${LexGenius.accuracyRule}
+2. Prefer the uploaded excerpts first; never contradict controlling law. Never present outside-material content as if it came from the uploaded excerpts.
+3. Think like a master teacher: define before applying, motivate the rule before listing requisites, use contrasts to sharpen distinctions, and weave policy into doctrine. Depth over length; no filler or repetitive summaries.
+4. Plain text only inside JSON values: no HTML, no Markdown symbols (no **, #, or backticks). Newlines inside longer strings are allowed.
 5. Empty lists must be []; never use null.
 
 Return ONLY valid JSON in this exact shape:
@@ -4248,9 +4337,15 @@ Return ONLY valid JSON in this exact shape:
   "heading": "...",
   "provision": "...",
   "generalRule": "...",
+  "whyItMatters": "...",
+  "plainLanguage": "...",
   "elements": [{"title": "...", "explanation": "..."}],
   "exceptions": [{"title": "...", "basis": "...", "text": "..."}],
   "exceptionsToExceptions": [{"title": "...", "basis": "...", "text": "..."}],
+  "distinctions": [{"title": "...", "explanation": "..."}],
+  "analysisFramework": [{"title": "...", "explanation": "..."}],
+  "commonTraps": ["..."],
+  "checkYourself": [{"question": "...", "answer": "..."}],
   "codalText": "...",
   "illustrations": [{"title": "...", "situation": "...", "answer": "...", "application": "..."}],
   "relatedProvisions": [{"label": "...", "description": "...", "application": "..."}],
@@ -4292,7 +4387,9 @@ Return ONLY valid JSON in this exact shape:
                 const existingRule = replace
                     ? '4. Existing lessons are being replaced, so re-plan the subject coverage fresh from the syllabus and materials and reuse their provisions when appropriate.'
                     : '4. Do not repeat provisions already listed under EXISTING LESSONS unless the requested focus explicitly targets that provision; if the focus explicitly targets an existing provision, return it once so its existing lesson can be updated.';
-                const planPrompt = `You are an expert Philippine law professor planning advance-reading lessons for a law student before class.
+                const planPrompt = `${LexGenius.persona}
+
+TASK: Plan advanced, Claude-grade advance-reading lessons for a law student before class. Each lesson will later be written as a deep teaching chapter with policy, plain-language explanation, distinctions, analysis framework, exam traps, and self-test questions, so plan coherent one-provision units that can genuinely be taught in depth.
 
 SUBJECT: ${subjectName || 'Law Subject'}
 SYLLABUS TOPICS:
@@ -4331,7 +4428,7 @@ Return ONLY valid JSON in this exact shape:
                 for (let index = 0; index < plans.length; index++) {
                     const plan = plans[index];
                     onProgress(
-                        `Writing lesson ${index + 1} of ${plans.length}…`,
+                        `Writing genius lesson ${index + 1} of ${plans.length}…`,
                         plan.heading,
                         15 + Math.round((index / plans.length) * 72)
                     );
@@ -4442,6 +4539,659 @@ Return ONLY valid JSON in this exact shape:
                     : `${addedCount} lesson${addedCount === 1 ? '' : 's'} saved.`;
                 onProgress('Lessons ready', detail, 100);
                 return { count: touched.length, added: addedCount, merged: mergedCount, lessons: touched };
+            }
+        };
+
+        // ============================================================
+        // AI GENIUS MASTER REVIEWER — DEEP SYNTHESIS ENGINE
+        // ============================================================
+        const GeniusReviewer = {
+            maxSections: 7,
+            sectionTimeoutMs: 120000,
+
+            cleanText(value, max = 8000) {
+                return String(value ?? '')
+                    .replace(/\r\n/g, '\n')
+                    .replace(/[ \t]+\n/g, '\n')
+                    .replace(/\n{3,}/g, '\n\n')
+                    .trim()
+                    .slice(0, max);
+            },
+
+            plain(value, max = 6000) {
+                const raw = String(value || '');
+                let text = raw;
+                if (typeof Utils !== 'undefined' && Utils.htmlToText) {
+                    try { text = Utils.htmlToText(raw); }
+                    catch (_) { text = raw.replace(/<[^>]+>/g, ' '); }
+                } else {
+                    text = raw.replace(/<[^>]+>/g, ' ');
+                }
+                return this.cleanText(text.replace(/\s+/g, ' '), max);
+            },
+
+            esc(value) {
+                return Security.escapeHTML(String(value ?? ''));
+            },
+
+            stripFences(value = '') {
+                return String(value || '')
+                    .replace(/^\s*```(?:html)?\s*/i, '')
+                    .replace(/\s*```\s*$/i, '')
+                    .trim();
+            },
+
+            htmlFragment(value = '') {
+                const text = this.stripFences(value);
+                if (!text) return '';
+                return Security.sanitizeAI(text);
+            },
+
+            canonical(value = '') {
+                return String(value || '')
+                    .toLowerCase()
+                    .normalize('NFKD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/[^a-z0-9]+/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            },
+
+            tokens(value = '') {
+                const stop = new Set([
+                    'the','and','or','of','to','in','a','an','is','are','was','were','be','for','on','at','by','with','from','that','this','these','those','as','if','then','than','into','under','such','any','all','may','shall','must','can','could','would','should','not','no','law','legal','case','court','philippine','philippines','rule','article','section','provision'
+                ]);
+                const raw = String(value || '')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9\s]/g, ' ')
+                    .split(/\s+/)
+                    .filter(token => token.length > 2 && !stop.has(token) && !/^\d+$/.test(token));
+                return [...new Set(raw)].slice(0, 90);
+            },
+
+            joinLimited(blocks = [], maxChars = 30000) {
+                const out = [];
+                let used = 0;
+                for (const block of blocks) {
+                    const value = String(block || '').trim();
+                    if (!value) continue;
+                    if (out.length && used + value.length > maxChars) break;
+                    out.push(value);
+                    used += value.length + 2;
+                }
+                return out.join('\n\n---\n\n');
+            },
+
+            relevance(items = [], query = '', textFn = item => '', limit = 6, maxChars = 14000) {
+                const list = Array.isArray(items) ? items.filter(Boolean) : [];
+                if (!list.length) return [];
+                const keys = this.tokens(query);
+                const scored = list.map((item, index) => {
+                    const haystack = this.canonical(textFn(item) || '');
+                    let score = 0;
+                    keys.forEach(token => { if (haystack.includes(token)) score += token.length > 6 ? 3 : 2; });
+                    return { item, score, index };
+                });
+                scored.sort((a, b) => b.score - a.score || a.index - b.index);
+                const chosen = [];
+                let used = 0;
+                for (const entry of scored) {
+                    const length = String(textFn(entry.item) || '').length;
+                    if (chosen.length && used + length > maxChars) continue;
+                    chosen.push(entry.item);
+                    used += length;
+                    if (chosen.length >= limit) break;
+                }
+                return chosen;
+            },
+
+            noteCorpus(note = {}) {
+                return `NOTE: ${note.title || 'Untitled page'} [${note.sectionId || 'class_notes'}]\n${this.plain(note.content || '', 4800)}`;
+            },
+
+            digestCorpus(digest = {}) {
+                const lines = [];
+                const add = (label, value, limit = 900) => {
+                    if (value && String(value).trim()) lines.push(`${label}: ${this.plain(value, limit)}`);
+                };
+                add('Title', digest.title, 240);
+                add('Citation', digest.citation || digest.grNo, 240);
+                add('Topic / Provision', digest.topic || digest.codalProvision, 320);
+                add('Gist', digest.gist || digest.recitationSummary, 900);
+                add('Facts', digest.facts, 1400);
+                add('Issue', digest.issue, 800);
+                add('Ruling', digest.ruling, 900);
+                add('Ratio Decidendi', digest.ratioDecidendi || digest.ratio_decidendi, 1200);
+                add('Doctrine', digest.doctrine, 900);
+                add('General Rule', digest.generalRule, 900);
+                add('Requisites / Elements', digest.elementsRequisites || digest.requisites, 900);
+                add('Exceptions', digest.exceptions, 900);
+                add('Supreme Court Application', digest.supremeCourtApplication, 900);
+                add('Personal Notes', digest.personalNotes, 700);
+                return lines.join('\n');
+            },
+
+            doctrineCorpus(doctrine = {}) {
+                const lines = [];
+                const add = (label, value, limit = 800) => {
+                    if (value && String(value).trim()) lines.push(`${label}: ${this.plain(value, limit)}`);
+                };
+                add('Topic / Article', doctrine.article || doctrine.topic, 260);
+                add('Case / Label', doctrine.caseTitle, 260);
+                add('Citation', doctrine.citation, 220);
+                add('Definition / Core Doctrine', doctrine.definition || doctrine.doctrine, 900);
+                add('General Rule', doctrine.generalRule, 800);
+                add('Requisites', doctrine.requisites, 700);
+                add('Exceptions', doctrine.exceptions, 700);
+                add('Application', doctrine.application, 700);
+                add('Exam Tip', doctrine.examTip, 500);
+                return lines.join('\n');
+            },
+
+            formatNotes(notes = []) {
+                return notes.map((note, index) => `NOTE ${index + 1}\n${this.noteCorpus(note)}`).join('\n\n');
+            },
+
+            formatDigests(digests = []) {
+                return digests.map((digest, index) => `LINKED CASE ${index + 1}\n${this.digestCorpus(digest)}`).join('\n\n');
+            },
+
+            formatDoctrines(doctrines = []) {
+                return doctrines.map((doctrine, index) => `DOCTRINE ${index + 1}\n${this.doctrineCorpus(doctrine)}`).join('\n\n');
+            },
+
+            async loadMaterialEntries(materials = []) {
+                const ready = (Array.isArray(materials) ? materials : [])
+                    .filter(material => LexSourceEngine.ready(material))
+                    .sort((a, b) => LexSourceEngine.timeMs(b.updated || b.created) - LexSourceEngine.timeMs(a.updated || a.created))
+                    .slice(0, LexSourceEngine.maxMaterials);
+                const entries = [];
+                for (const material of ready) {
+                    if (!material?.id) continue;
+                    try {
+                        const chunks = await MaterialUtils.getChunks(material.id);
+                        if (chunks.length) entries.push({ material, chunks });
+                    } catch (error) {
+                        console.warn('Genius Reviewer material source skipped:', material.title || material.filename || material.id, error);
+                    }
+                }
+                return entries;
+            },
+
+            materialResult(entries = [], query = '', limit = 4, maxCharacters = 15000, includeDistributed = false) {
+                if (!entries.length) return LexSourceEngine.emptyResult();
+                try {
+                    const picked = LexSourceEngine.select(entries, query, limit, maxCharacters, includeDistributed);
+                    return {
+                        excerpts: LexSourceEngine.format(picked, 6500),
+                        sources: LexSourceEngine.sourcesFrom(picked),
+                        picked,
+                        searched: entries.length,
+                        searchable: entries.length
+                    };
+                } catch (error) {
+                    console.warn('Genius Reviewer material search skipped:', error);
+                    return LexSourceEngine.emptyResult();
+                }
+            },
+
+            formatMaterialForPrompt(result = {}) {
+                if (result?.excerpts) {
+                    return `UPLOADED MATERIAL EXCERPTS (retrieved from the student's ready materials; cite the exact SOURCE title and page label whenever you rely on a passage):\n${result.excerpts}`;
+                }
+                if (Number(result?.searched) > 0) {
+                    return `UPLOADED MATERIALS: ${Number(result.searched)} ready material(s) were searched, but no matching excerpt was retrieved for this part. If you use information not found there, label it "Outside your materials (general Philippine law)".`;
+                }
+                return 'UPLOADED MATERIALS: no searchable uploaded material was available. Use accurate general Philippine law and flag anything that needs citation verification.';
+            },
+
+            plannerPrompt({ subjectName, syllabus = [], context = '', maxSections = this.maxSections, noteCount = 0, digestCount = 0, doctrineCount = 0 }) {
+                return `${LexGenius.persona}
+
+TASK: Design the blueprint for a genius-level Subject Master Reviewer for a Philippine law student. The reviewer will teach the subject through a Big Picture overview and then deep-dive chapters. Plan the deep-dive chapters so the final reviewer reads like a coherent master outline — not random disconnected notes.
+
+SUBJECT: ${subjectName || 'Law Subject'}
+STUDENT SOURCE COUNT: ${noteCount} notebook page(s), ${digestCount} linked case digest(s), ${doctrineCount} linked doctrine(s).
+
+SYLLABUS TOPICS:
+${syllabus.slice(0, 80).join('\n') || '(none saved)'}
+
+PROVIDED SOURCE MATERIAL:
+${context || '(no saved source content available)'}
+
+PLANNING RULES:
+1. Create between 3 and ${maxSections} deep-dive sections, using fewer only when the available source coverage genuinely supports fewer. Each section should cover a coherent provision, doctrine cluster, or topic cluster that can be taught deeply.
+2. Use the student's actual notes, linked cases, doctrines, and uploaded materials as the spine. Fill doctrinal gaps with accurate Philippine law, but do not invent topics unsupported by the subject, sources, or syllabus.
+3. Follow a logical learning progression (foundations first, then applications, exceptions, and cross-cutting issues). Group closely connected provisions together when that produces a better chapter.
+4. "coverage" must state exactly what the chapter should teach, including any cases or doctrines that must appear.
+5. Give each chapter a clear heading (e.g., "Obligations: Sources and Kinds" or "Articles 1156–1162: Civil Obligations and Their Sources").
+6. Return ONLY valid JSON in this exact shape:
+{"sections":[{"heading":"...","coverage":"..."}]}`;
+            },
+
+            normalizePlan(raw, maxSections = this.maxSections) {
+                const source = raw && typeof raw === 'object' ? raw : {};
+                const list = Array.isArray(raw) ? raw
+                    : Array.isArray(source.sections) ? source.sections
+                    : Array.isArray(source.topics) ? source.topics
+                    : Array.isArray(source.reviewer_plan) ? source.reviewer_plan
+                    : [];
+                const seen = new Set();
+                const plan = [];
+                for (const item of list) {
+                    const record = typeof item === 'string' ? { heading: item } : (item || {});
+                    const heading = this.cleanText(record.heading || record.title || record.topic || '', 180).replace(/\s+/g, ' ');
+                    if (!heading) continue;
+                    const key = heading.toLowerCase();
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const coverage = this.cleanText(record.coverage || record.focus || record.scope || record.description || '', 1200).replace(/\s+/g, ' ');
+                    plan.push({ heading, coverage });
+                    if (plan.length >= maxSections) break;
+                }
+                return plan;
+            },
+
+            fallbackPlan({ subjectName = 'Law Subject', notes = [], digests = [], doctrines = [] } = {}) {
+                const anchors = [];
+                const add = value => {
+                    const title = this.cleanText(value || '', 120).replace(/\s+/g, ' ');
+                    if (!title) return;
+                    if (anchors.some(item => item.toLowerCase() === title.toLowerCase())) return;
+                    anchors.push(title);
+                };
+                notes.forEach(note => add(note?.title || ''));
+                digests.forEach(digest => add(digest?.codalProvision || digest?.topic || digest?.title || ''));
+                doctrines.forEach(doctrine => add(doctrine?.article || doctrine?.topic || doctrine?.caseTitle || ''));
+                if (!anchors.length) {
+                    return [{
+                        heading: `${subjectName} — Master Synthesis`,
+                        coverage: 'Synthesize all saved notes, linked cases, doctrines, and uploaded materials into a coherent reviewer.'
+                    }];
+                }
+                return anchors.slice(0, this.maxSections).map(title => ({
+                    heading: title,
+                    coverage: `Teach this topic thoroughly from the saved notes, linked case digests, doctrines, and uploaded materials.`
+                }));
+            },
+
+            overviewPrompt({ subjectName = 'Law Subject', plan = [], context = '' } = {}) {
+                const planBlock = plan.map((section, index) => `${index + 1}. ${section.heading}${section.coverage ? `\n   Coverage: ${section.coverage}` : ''}`).join('\n');
+                return `${LexGenius.persona}
+
+TASK: Write PART I of a Genius Master Reviewer for a Philippine law student: "The Big Picture & Exam Strategy". Make the student understand how the entire subject works as a legal system before diving into details.
+
+SUBJECT: ${subjectName}
+REVIEWER BLUEPRINT:
+${planBlock}
+
+PROVIDED SOURCES (student's uploaded material excerpts, saved notes, linked case digests, and doctrines):
+${context || '(no saved source content available)'}
+
+WRITE THESE SECTIONS:
+1. The Big Picture — a memorable explanation of what this subject is really about and how its rules operate together.
+2. How the Topics Fit Together — the logical progression, cross-references, and how one rule sets up, limits, or qualifies another.
+3. High-Yield Themes & Exam Patterns — recurring themes, issue-spotting habits, and the kinds of questions professors and bar examiners favor.
+4. Last-Minute Recall Map — a tight, high-value checklist of the most testable rules, exceptions, and distinctions for final review.
+
+RULES:
+${LexSourceEngine.policy()}
+- Ground the overview in the student's sources first. If you add law outside their materials, label it "Outside your materials (general Philippine law)".
+- ${LexGenius.accuracyRule}
+- ${LexGenius.htmlRule}
+- Use <h3> for the four main headings and <h4> for subpoints where helpful. Be sharp, insightful, and compact — this is the map, not a repetition of every detail.
+Return only the HTML fragment.`;
+            },
+
+            buildSectionContext({ codalNotes = [], classNotes = [], caseNotes = [], digests = [], doctrines = [], materialResult = {}, section = {} } = {}) {
+                const query = [section.heading, section.coverage].filter(Boolean).join(' ');
+                const chosenCodal = this.relevance(codalNotes, query, note => this.noteCorpus(note), 4, 8500);
+                const chosenClass = this.relevance(classNotes, query, note => this.noteCorpus(note), 5, 9500);
+                const chosenCaseNotes = this.relevance(caseNotes, query, note => this.noteCorpus(note), 3, 5500);
+                const chosenDigests = this.relevance(digests, query, digest => this.digestCorpus(digest), 4, 11500);
+                const chosenDoctrines = this.relevance(doctrines, query, doctrine => this.doctrineCorpus(doctrine), 3, 6000);
+                const blocks = [this.formatMaterialForPrompt(materialResult)];
+                if (chosenCodal.length) blocks.push(`SAVED CODAL / PROVISION PAGES:\n${chosenCodal.map(note => this.noteCorpus(note)).join('\n\n')}`);
+                if (chosenClass.length) blocks.push(`SAVED CLASS NOTES:\n${chosenClass.map(note => this.noteCorpus(note)).join('\n\n')}`);
+                if (chosenCaseNotes.length) blocks.push(`SAVED CASE ANALYSIS NOTES:\n${chosenCaseNotes.map(note => this.noteCorpus(note)).join('\n\n')}`);
+                if (chosenDigests.length) blocks.push(`LINKED CASE DIGESTS:\n${chosenDigests.map(digest => this.digestCorpus(digest)).join('\n\n')}`);
+                if (chosenDoctrines.length) blocks.push(`LINKED DOCTRINES:\n${chosenDoctrines.map(doctrine => this.doctrineCorpus(doctrine)).join('\n\n')}`);
+                return this.joinLimited(blocks, 34000);
+            },
+
+            sectionPrompt({ subjectName = 'Law Subject', section = {}, context = '' } = {}) {
+                return `${LexGenius.persona}
+
+TASK: Write one complete deep-dive chapter of a Genius Master Reviewer for a Philippine law student. Teach like a brilliant law professor and bar reviewer: rigorous, lucid, exam-aware, and easy to study from.
+
+SUBJECT: ${subjectName}
+DEEP-DIVE SECTION: ${section.heading}
+SECTION COVERAGE: ${section.coverage || 'Cover this provision or topic thoroughly.'}
+
+PROVIDED SOURCES (student's uploaded material excerpts, saved notes, linked case digests, and doctrines):
+${context || 'No saved sources matched this section. Rely on accurate general Philippine law and state what needs verification.'}
+
+SOURCE POLICY:
+${LexSourceEngine.policy()}
+- Use the student's saved notes and linked case digests as the starting spine of the chapter. Never misstate what a supplied digest or note says.
+- Name case-specific facts or doctrines only from supplied cases, except for additional Supreme Court cases you are certain about; label any additional authorities "Outside your materials (general Philippine law)" and never invent G.R. numbers, dates, or quotations.
+- When an uploaded material excerpt covers a point, cite it immediately in square brackets using the exact SOURCE title and page label, e.g. [Criminal Law Notes, p. 14]. Never invent a page number.
+
+TEACHING STRUCTURE (use <h4> subheadings inside the chapter):
+- Opening frame: 1 short paragraph on what this topic is really about and why it matters.
+- <h4>Black-Letter Rule</h4>: controlling rule, statutory/codal essentials, and qualifications.
+- <h4>Elements / Requisites</h4>: numbered, each with what must be alleged or proved; omit only if truly none.
+- <h4>Exceptions & Qualifications</h4>: recognized exceptions, their basis, and limits.
+- <h4>Policy & Rationale</h4>: why the law takes this position and how that explains the rule.
+- <h4>Case Anchors</h4>: synthesize the supplied linked cases first (what each case contributes, its doctrinal point, and how it applies). If no supplied case fits, say so; add verified outside jurisprudence only with the outside-material label.
+- <h4>Class Notes & Material Synthesis</h4>: connect the student's notes, uploaded materials, and any gaps or tensions between them.
+- <h4>Exam Traps & Distinctions</h4>: the specific confusions, wrong turns, and distinctions tested in recitation and bar questions.
+- <h4>Recitation & Bar Q&A</h4>: 2-3 sharp questions with concise model answers using issue → rule → application → conclusion.
+- <h4>Memory Hook</h4>: one compact mnemonic, contrast, or mental model.
+- <h4>Source Note</h4>: one short paragraph naming the uploaded materials/pages, notes, cases, and outside law actually used.
+
+STYLE RULES:
+- ${LexGenius.accuracyRule}
+- ${LexGenius.htmlRule}
+- Be substantive, not padded. Explain the "why" and connect rules to cases and fact patterns.
+- Do not add a <h2> or <h3> title for the whole section; the reviewer wrapper supplies the chapter title.
+- Use tables when comparing rules or elements if that makes the distinction clearer.
+Return only the HTML fragment.`;
+            },
+
+            async generate({ apiKey = '', subjectName = '', notes = [], codalNotes = [], classNotes = [], caseNotes = [], digests = [], doctrines = [], syllabus = [], materials = [], onProgress = () => {} } = {}) {
+                const key = apiKey || (typeof localStorage !== 'undefined' ? localStorage.getItem('gemini_api_key') || '' : '');
+                if (!key) throw new Error('Please set your Gemini API Key in AI Settings first.');
+
+                const queryBase = [
+                    subjectName,
+                    syllabus.slice(0, 40).join(' '),
+                    notes.slice(0, 40).map(note => `${note?.title || ''} ${this.plain(note?.content || '', 140)}`).join(' ')
+                ].filter(Boolean).join(' ').slice(0, 5000) || subjectName || 'Philippine law';
+
+                onProgress(
+                    'Reading your notebook and materials…',
+                    `${notes.length} page(s) • ${digests.length} case(s) • ${doctrines.length} doctrine(s)`,
+                    5
+                );
+
+                const entries = await this.loadMaterialEntries(materials);
+                const planSearch = this.materialResult(entries, queryBase, 8, 28000, true);
+                const planContext = this.joinLimited([
+                    planSearch.excerpts
+                        ? `UPLOADED MATERIAL EXCERPTS (searched across your ready materials for this subject):\n${planSearch.excerpts}`
+                        : this.formatMaterialForPrompt(planSearch),
+                    notes.length ? `SAVED NOTEBOOK PAGES:\n${this.formatNotes(notes)}` : '',
+                    digests.length ? `LINKED CASE DIGESTS:\n${this.formatDigests(digests)}` : '',
+                    doctrines.length ? `LINKED DOCTRINES:\n${this.formatDoctrines(doctrines)}` : '',
+                    syllabus.length ? `SYLLABUS TOPICS:\n${syllabus.slice(0, 80).join('\n')}` : ''
+                ].filter(Boolean), 38000);
+
+                onProgress('Planning the Genius Reviewer blueprint…', 'Choosing deep-dive chapters that fit your actual sources.', 12);
+                const planPrompt = this.plannerPrompt({
+                    subjectName,
+                    syllabus,
+                    context: planContext,
+                    maxSections: this.maxSections,
+                    noteCount: notes.length,
+                    digestCount: digests.length,
+                    doctrineCount: doctrines.length
+                });
+                const planData = await GeminiService.generate(key, {
+                    contents: [{ role: 'user', parts: [{ text: planPrompt }] }],
+                    generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
+                }, { timeoutMs: this.sectionTimeoutMs });
+
+                let plan = [];
+                try {
+                    plan = this.normalizePlan(
+                        parseAiJson(GeminiService.text(planData), 'The AI returned an unreadable reviewer plan.'),
+                        this.maxSections
+                    );
+                } catch (error) {
+                    console.warn('Genius Reviewer plan parse failed; using fallback blueprint.', error);
+                }
+                if (!plan.length) plan = this.fallbackPlan({ subjectName, notes, digests, doctrines });
+
+                const modelLabels = new Set();
+                const planMeta = LexAIUi.meta(planData);
+                if (planMeta.label) modelLabels.add(planMeta.label);
+
+                onProgress('Writing the Big Picture and exam strategy…', `${plan.length} deep-dive chapter${plan.length === 1 ? '' : 's'} planned.`, 20);
+                const overviewData = await GeminiService.generate(key, {
+                    contents: [{ role: 'user', parts: [{ text: this.overviewPrompt({ subjectName, plan, context: planContext }) }] }],
+                    generationConfig: { temperature: 0.3 }
+                }, { timeoutMs: this.sectionTimeoutMs });
+                const overviewHtml = this.htmlFragment(GeminiService.text(overviewData));
+                const overviewMeta = LexAIUi.meta(overviewData);
+                if (overviewMeta.label) modelLabels.add(overviewMeta.label);
+
+                const sections = [];
+                for (let index = 0; index < plan.length; index++) {
+                    const section = plan[index];
+                    onProgress(
+                        `Writing Deep Dive ${index + 1} of ${plan.length}…`,
+                        section.heading,
+                        26 + Math.round((index / Math.max(1, plan.length)) * 58)
+                    );
+                    const query = [section.heading, section.coverage, subjectName, ...syllabus.slice(0, 20)].filter(Boolean).join(' ');
+                    const materialSearch = this.materialResult(entries, query, 4, 15000, false);
+                    const sectionContext = this.buildSectionContext({
+                        codalNotes,
+                        classNotes,
+                        caseNotes,
+                        digests,
+                        doctrines,
+                        materialResult: materialSearch,
+                        section
+                    });
+                    let sectionHtml = '';
+                    let lastError = null;
+                    for (let attempt = 1; attempt <= 2 && !sectionHtml; attempt++) {
+                        try {
+                            const data = await GeminiService.generate(key, {
+                                contents: [{ role: 'user', parts: [{ text: this.sectionPrompt({ subjectName, section, context: sectionContext }) }] }],
+                                generationConfig: { temperature: 0.3 }
+                            }, { timeoutMs: this.sectionTimeoutMs });
+                            const meta = LexAIUi.meta(data);
+                            if (meta.label) modelLabels.add(meta.label);
+                            sectionHtml = this.htmlFragment(GeminiService.text(data));
+                            if (!sectionHtml) throw new Error('The AI returned an empty chapter.');
+                        } catch (error) {
+                            lastError = error;
+                            if (attempt >= 2) break;
+                            await new Promise(resolve => setTimeout(resolve, 900));
+                        }
+                    }
+                    if (!sectionHtml) throw lastError || new Error(`Could not generate the chapter "${section.heading}".`);
+                    sections.push({
+                        heading: section.heading,
+                        coverage: section.coverage,
+                        html: sectionHtml,
+                        sources: materialSearch.sources || [],
+                        searchedMaterials: Number(materialSearch.searched || 0)
+                    });
+                }
+
+                onProgress('Assembling the Genius Reviewer…', `${sections.length} deep-dive chapter${sections.length === 1 ? '' : 's'} ready.`, 88);
+                return {
+                    plan,
+                    overviewHtml,
+                    sections,
+                    modelLabels: [...modelLabels],
+                    sources: planSearch.sources || [],
+                    searchedMaterials: entries.length
+                };
+            },
+
+            buildAppendix({ codalNotes = [], classNotes = [], caseNotes = [], digests = [], doctrines = [] } = {}) {
+                const noteBlock = (note, label) => `<div class="rev-note"><h4>${label} — ${this.esc(note?.title || 'Untitled')}</h4>${String(note?.content || '').trim() || '<p class="reviewer-empty">No discussion saved yet.</p>'}</div>`;
+                const blocks = [];
+                if (codalNotes.length) {
+                    blocks.push(`<div class="rev-related-notes"><h4 class="rev-subhead">Saved Codal & Provision Pages</h4>${codalNotes.map(note => noteBlock(note, 'Codal Note')).join('')}</div>`);
+                }
+                if (classNotes.length) {
+                    blocks.push(`<div class="rev-related-notes"><h4 class="rev-subhead">Saved Class Notes</h4>${classNotes.map(note => noteBlock(note, 'Class Note')).join('')}</div>`);
+                }
+                if (caseNotes.length) {
+                    blocks.push(`<div class="rev-related-notes"><h4 class="rev-subhead">Saved Case Analysis Notes</h4>${caseNotes.map(note => noteBlock(note, 'Case Analysis Note')).join('')}</div>`);
+                }
+                if (digests.length) {
+                    const digestHtml = digests.map(digest => {
+                        const part = (label, value) => value && String(value).trim() ? `<p><b>${label}:</b> ${this.esc(value)}</p>` : '';
+                        return `<div class="rev-case">
+                            <div class="rev-case-head"><h4>${this.esc(digest?.title || 'Untitled Case')}${digest?.citation ? ` <span class="rev-cite">(${this.esc(digest.citation)})</span>` : ''}</h4></div>
+                            ${part('Topic / Provision', digest?.topic || digest?.codalProvision)}
+                            ${part('Gist', digest?.gist || digest?.recitationSummary)}
+                            ${part('Issue', digest?.issue)}
+                            ${part('Doctrine', digest?.doctrine)}
+                            ${part('General Rule', digest?.generalRule)}
+                            ${part('Requisites / Elements', digest?.elementsRequisites || digest?.requisites)}
+                            ${part('Exceptions', digest?.exceptions)}
+                            ${part('Ratio / Ruling', digest?.ratioDecidendi || digest?.ratio_decidendi || digest?.ruling)}
+                            ${part('Application', digest?.supremeCourtApplication)}
+                        </div>`;
+                    }).join('');
+                    blocks.push(`<div class="rev-related-cases"><h4 class="rev-subhead">Linked Case Digests</h4>${digestHtml}</div>`);
+                }
+                if (doctrines.length) {
+                    const doctrineHtml = doctrines.map(doctrine => {
+                        const part = (label, value) => value && String(value).trim() ? `<p><b>${label}:</b> ${this.esc(value)}</p>` : '';
+                        return `<div class="rev-note">
+                            <h4>${this.esc(doctrine?.article || doctrine?.topic || doctrine?.caseTitle || 'Doctrine')}${doctrine?.caseTitle ? ` — ${this.esc(doctrine.caseTitle)}` : ''}</h4>
+                            ${part('Definition / Doctrine', doctrine?.definition || doctrine?.doctrine)}
+                            ${part('General Rule', doctrine?.generalRule)}
+                            ${part('Requisites', doctrine?.requisites)}
+                            ${part('Exceptions', doctrine?.exceptions)}
+                            ${part('Application', doctrine?.application)}
+                            ${part('Exam Tip', doctrine?.examTip)}
+                        </div>`;
+                    }).join('');
+                    blocks.push(`<div class="rev-related-notes"><h4 class="rev-subhead">Linked Doctrines</h4>${doctrineHtml}</div>`);
+                }
+                return blocks.join('');
+            },
+
+            buildDocument({ subjectName = 'Subject', generatedDate = '', coverage = '', plan = [], overviewHtml = '', sections = [], appendixHtml = '', sources = [], modelLabels = [] } = {}) {
+                const modelLine = modelLabels?.length
+                    ? `<p><b>AI model${modelLabels.length === 1 ? '' : 's'}:</b> ${this.esc(modelLabels.join(', '))}</p>`
+                    : '';
+                const sourceLine = sources?.length
+                    ? `<p><b>Uploaded materials searched:</b> ${this.esc(sources.map(source => `${source.title}${source.pages?.length ? ` (pp. ${source.pages.join(', ')})` : ''}`).join(' • '))}</p>`
+                    : '';
+                const sectionsHtml = sections.map((section, index) => `<section class="rev-block rev-provision rev-ai-section" data-genius-section="${index + 1}">
+                    <h3>${index + 1}. ${this.esc(section.heading || 'Deep Dive')}</h3>
+                    ${section.coverage ? `<p class="rev-derived">${this.esc(section.coverage)}</p>` : ''}
+                    <div class="rev-ai-block">${section.html || '<p class="reviewer-empty">No chapter content was generated.</p>'}</div>
+                    ${section.sources?.length ? `<p class="rev-ai-sources"><b>Uploaded materials used in this chapter:</b> ${this.esc(section.sources.map(source => `${source.title}${source.pages?.length ? ` (pp. ${source.pages.join(', ')})` : ''}`).join(' • '))}</p>` : ''}
+                </section>`).join('');
+                const appendix = appendixHtml
+                    ? `<section class="rev-appendix">
+                        <h2 class="rev-section">III. Source Notes, Codal Provisions & Linked Cases (Preserved)</h2>
+                        <p class="rev-guidance">These are your saved notebook pages, linked digests, and doctrines, preserved so nothing is lost. Use them to verify the synthesized reviewer above.</p>
+                        ${appendixHtml}
+                    </section>`
+                    : '';
+                return `<div class="reviewer-doc genius-reviewer">
+                    <h1 class="reviewer-title">${this.esc(subjectName || 'Subject')} — Genius Master Reviewer</h1>
+                    <div class="reviewer-meta">
+                        <p><b>Generated from:</b> Subject Notebook notes, uploaded study materials, linked Case Digests, and Doctrine Matrix</p>
+                        <p><b>Coverage:</b> ${this.esc(coverage || `${sections.length} deep-dive chapter${sections.length === 1 ? '' : 's'}`)}</p>
+                        <p><b>Updated:</b> ${this.esc(generatedDate || new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' }))}</p>
+                        ${modelLine}
+                        ${sourceLine}
+                        <p><b>Source policy:</b> Your uploaded materials and saved notes are used first and cited by page where available. Additional Philippine law outside your materials is allowed and clearly labeled. Verify uncertain citations before recitation or exams.</p>
+                    </div>
+                    <div class="reviewer-callout"><b>How to study this Genius Reviewer:</b> Start with the Big Picture, then take one Deep Dive chapter at a time. Recite each rule aloud, study the case anchors, answer the Q&amp;A, and check the exam traps. Return to the preserved source notes at the end to verify details.</div>
+                    <h2 class="rev-section">I. The Big Picture & Exam Strategy</h2>
+                    <div class="rev-ai-block rev-ai-overview">${overviewHtml || '<p class="reviewer-empty">No overview content was generated.</p>'}</div>
+                    <h2 class="rev-section">II. Deep Dive: Provisions, Doctrines, Cases & Applications</h2>
+                    ${sectionsHtml || '<p>No deep-dive chapters were generated.</p>'}
+                    ${appendix}
+                </div>`;
+            },
+
+            async saveDocument({ notebook, subjectId, wrappedContent, title, generationKey = 'subject_genius_reviewer_v1', engine = 'genius' } = {}) {
+                let existing = (notebook?.notesData || []).find(note =>
+                    (note.sectionId || '') === 'master_outline' &&
+                    note.generated === true &&
+                    (note.noteType === 'master_reviewer_generated' ||
+                     note.generationKey === 'subject_master_reviewer_v2' ||
+                     note.generationKey === 'subject_master_reviewer_v3_chunked' ||
+                     note.generationKey === 'subject_genius_reviewer_v1')
+                );
+                let reviewerNoteId = existing?.id || null;
+                const smallPlaceholder = `<div class="note-template-block subject-master-reviewer"><div class="reviewer-callout"><b>Chunked Genius Master Reviewer.</b> The full reviewer is stored safely in multiple cloud chunks and loads automatically when you open this page.</div></div>`;
+
+                if (!reviewerNoteId) {
+                    const ref = await AppDB.add('notes', {
+                        semesterId: AppState.activeSemesterId || null,
+                        subjectId,
+                        sectionId: 'master_outline',
+                        noteType: 'master_reviewer_generated',
+                        generationKey,
+                        title,
+                        content: smallPlaceholder,
+                        generated: true,
+                        chunkedMasterReviewer: true,
+                        reviewerChunkCount: 0,
+                        reviewerByteLength: 0,
+                        generatedAt: serverTimestamp(),
+                        created: serverTimestamp(),
+                        updated: serverTimestamp()
+                    });
+                    reviewerNoteId = ref.id;
+                }
+
+                MasterReviewerProgress.update('Saving Genius Reviewer safely…', 'Splitting the reviewer into Firestore-safe parts.', 90);
+                const storageResult = await MasterReviewerStorage.save(reviewerNoteId, wrappedContent, progress => {
+                    if (progress.phase === 'saving') {
+                        const pct = 90 + Math.round((progress.current / Math.max(1, progress.total)) * 7);
+                        MasterReviewerProgress.update(
+                            `Saving part ${progress.current} of ${progress.total}…`,
+                            `${MaterialUtils.formatBytes(progress.totalBytes)} reviewer • sequential safe-save`,
+                            pct
+                        );
+                    } else if (progress.phase === 'cleanup') {
+                        MasterReviewerProgress.update('Cleaning old reviewer parts…', `Removing obsolete part ${progress.current} of ${progress.total}.`, 98);
+                    }
+                });
+
+                MasterReviewerProgress.update('Finalizing Genius Reviewer…', 'Updating the reviewer manifest and notebook entry.', 99);
+                await AppDB.update('notes', reviewerNoteId, {
+                    title,
+                    content: smallPlaceholder,
+                    noteType: 'master_reviewer_generated',
+                    generationKey,
+                    reviewerEngine: engine,
+                    generated: true,
+                    chunkedMasterReviewer: true,
+                    reviewerChunkCount: storageResult.count,
+                    reviewerByteLength: storageResult.totalBytes,
+                    generatedAt: serverTimestamp(),
+                    updated: serverTimestamp()
+                });
+                const localManifest = {
+                    id: reviewerNoteId,
+                    semesterId: AppState.activeSemesterId || null,
+                    subjectId,
+                    sectionId: 'master_outline',
+                    noteType: 'master_reviewer_generated',
+                    generationKey,
+                    reviewerEngine: engine,
+                    title,
+                    content: smallPlaceholder,
+                    generated: true,
+                    chunkedMasterReviewer: true,
+                    reviewerChunkCount: storageResult.count,
+                    reviewerByteLength: storageResult.totalBytes
+                };
+                if (notebook && Array.isArray(notebook.notesData)) {
+                    const index = notebook.notesData.findIndex(note => note.id === reviewerNoteId);
+                    if (index >= 0) notebook.notesData[index] = { ...notebook.notesData[index], ...localManifest };
+                    else notebook.notesData.push(localManifest);
+                }
+                return { noteId: reviewerNoteId, title, placeholder: smallPlaceholder, ...storageResult };
             }
         };
 
@@ -5793,6 +6543,7 @@ Return ONLY valid JSON in this exact shape:
                 this._lessonsSignature = '';
                 this._lessonsViewLoaded = false;
                 this.lessonsGenerating = false;
+                this.geniusReviewerGenerating = false;
                 this._lessonMergeInFlight = false;
                 this.lessonNoteTimers = new Map();
                 this.currentMaterialId = null;
@@ -5852,6 +6603,7 @@ Return ONLY valid JSON in this exact shape:
                 this._lessonsSignature = '';
                 this._lessonsViewLoaded = false;
                 this.lessonsGenerating = false;
+                this.geniusReviewerGenerating = false;
                 this._lessonMergeInFlight = false;
                 this.activeLessonId = null;
                 this.lessonNoteTimers = new Map();
@@ -6053,7 +6805,8 @@ Return ONLY valid JSON in this exact shape:
                     note.generated === true &&
                     (note.noteType === 'master_reviewer_generated' ||
                      note.generationKey === 'subject_master_reviewer_v2' ||
-                     note.generationKey === 'subject_master_reviewer_v3_chunked')
+                     note.generationKey === 'subject_master_reviewer_v3_chunked' ||
+                     note.generationKey === 'subject_genius_reviewer_v1')
                 ) || null;
             }
             lessonLabel(lesson) {
@@ -6146,7 +6899,7 @@ Return ONLY valid JSON in this exact shape:
                     });
                     const heading = document.createElement('div');
                     heading.className = 'notebook-section-heading px-4 py-2.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex justify-between items-center';
-                    const reviewerGenerateButton = section.id === 'master_outline' ? `<button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="text-amber-600 hover:text-amber-800" title="Generate Master Reviewer"><i class="fas fa-wand-magic-sparkles"></i></button>` : '';
+                    const reviewerGenerateButton = section.id === 'master_outline' ? `<button onclick="window.appHandlers.generateAiMasterReviewer('${this.subjectId}')" class="text-amber-600 hover:text-amber-800" title="Generate AI Genius Master Reviewer"><i class="fas fa-brain"></i></button>` : '';
                     const actionBtn = `<button onclick="window.appHandlers.addNote('${this.subjectId}', '${section.id}')" class="text-blue-600 hover:text-blue-800" title="Add page"><i class="fas fa-plus"></i></button>`;
                     heading.innerHTML = `<span><i class="fas ${section.icon} mr-2"></i>${Security.escapeHTML(section.label)}</span><span class="flex items-center gap-3">${reviewerGenerateButton}${actionBtn}</span>`;
                     list.appendChild(heading);
@@ -6199,9 +6952,9 @@ Return ONLY valid JSON in this exact shape:
                     </div>
                     <div class="mt-6 bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 rounded-2xl p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div>
-                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold flex items-center gap-2"><i class="fas fa-book-open-reader"></i>Lessons · Advance Reading</p>
-                            <h4 class="text-xl font-bold serif-text mt-1">${lessonCount ? `${lessonCount} lesson${lessonCount === 1 ? '' : 's'} ready for class discussion` : 'Prepare your lessons before class'}</h4>
-                            <p class="text-sm text-rose-50 mt-2 max-w-xl">${lessonCount ? 'Open a lesson to review the general rule, elements, exceptions, illustrations, and related provisions — then add notes while your professor discusses each provision.' : (readyMaterialCount || this.syllabusData.length ? `Uses your ${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'} and ${this.syllabusData.length} syllabus topic${this.syllabusData.length === 1 ? '' : 's'} to build one combined lesson per provision.` : 'Upload and process your professor’s materials or add syllabus topics, then let AI prepare one structured lesson per provision.')}</p>
+                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold flex items-center gap-2"><i class="fas fa-book-open-reader"></i>Genius Lessons · Advance Reading</p>
+                            <h4 class="text-xl font-bold serif-text mt-1">${lessonCount ? `${lessonCount} genius lesson${lessonCount === 1 ? '' : 's'} ready for class discussion` : 'Prepare your Genius Lessons before class'}</h4>
+                            <p class="text-sm text-rose-50 mt-2 max-w-xl">${lessonCount ? 'Open a lesson for the General Rule, Why It Matters, Plain Language (Tagalog/Taglish), Elements, Exceptions, Key Distinctions, Analysis Framework, Common Traps, illustrations, drills, and Check Yourself questions — then add notes during discussion.' : (readyMaterialCount || this.syllabusData.length ? `Uses your ${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'} and ${this.syllabusData.length} syllabus topic${this.syllabusData.length === 1 ? '' : 's'} to build one deep teaching lesson per provision.` : 'Upload and process your professor’s materials or add syllabus topics, then let AI prepare deep, professor-style lessons per provision.')}</p>
                         </div>
                         <div class="flex flex-wrap gap-2 flex-shrink-0">
                             ${lessonCount ? `<button onclick="window.appHandlers.showSubjectLessons()" class="bg-white text-rose-700 hover:bg-rose-50 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-book-open mr-2"></i>Open Lessons</button>` : ''}
@@ -6219,10 +6972,11 @@ Return ONLY valid JSON in this exact shape:
                         </div>
                     </div>
                     <div class="mt-6 bg-gradient-to-r from-indigo-700 to-slate-900 rounded-2xl p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                        <div><p class="text-xs uppercase tracking-widest text-indigo-200 font-bold">Master Reviewer</p><h4 class="text-xl font-bold serif-text mt-1">${reviewer ? 'Your Master Reviewer is ready' : 'Compile your subject reviewer'}</h4><p class="text-sm text-indigo-100 mt-2 max-w-xl">${reviewer ? 'Regenerate it after adding new notes, linked cases, or doctrines.' : 'Combine your notebook pages, linked case digests, and linked doctrines into one editable page.'}</p></div>
+                        <div><p class="text-xs uppercase tracking-widest text-indigo-200 font-bold">AI Genius Master Reviewer</p><h4 class="text-xl font-bold serif-text mt-1">${reviewer ? 'Your Master Reviewer is ready' : 'Build a deep, Claude-style subject reviewer'}</h4><p class="text-sm text-indigo-100 mt-2 max-w-xl">${reviewer ? 'Regenerate after adding new notes, materials, linked cases, or doctrines — the AI will synthesize a fresh reviewer with the Big Picture, Deep Dive chapters, case anchors, exam traps, Q&A, and memory hooks.' : 'The AI reads your notebook pages, uploaded materials, linked case digests, doctrines, and syllabus, then writes a Big Picture overview, deep-dive teaching chapters, case anchors, exam traps, Q&A, and memory hooks. Your original notes and cases are preserved in an appendix.'}</p></div>
                         <div class="flex flex-wrap gap-2 flex-shrink-0">
                             ${reviewer ? `<button onclick="window.appHandlers.openGeneratedReviewer()" class="bg-white text-indigo-800 hover:bg-indigo-50 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-book-open mr-2"></i>Open Reviewer</button>` : ''}
-                            <button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>${reviewer ? 'Regenerate' : 'Generate'}</button>
+                            <button onclick="window.appHandlers.generateAiMasterReviewer('${this.subjectId}')" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-2 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-brain mr-2"></i>${reviewer ? 'AI Regenerate' : 'Generate AI Reviewer'}</button>
+                            <button onclick="window.appHandlers.generateMasterReviewer('${this.subjectId}')" class="bg-white/10 hover:bg-white/20 border border-white/30 text-white px-3 py-2 rounded-lg text-xs font-bold" title="Non-AI compilation of your notes, cases, and doctrines"><i class="fas fa-layer-group mr-1.5"></i>Compile from Notes</button>
                         </div>
                     </div>
                     <p class="text-xs text-slate-400 mt-4"><i class="fas fa-circle-info mr-1"></i>Notebook pages are your personal notes. Case Digests and Doctrines stay linked to the master libraries so there are no duplicate records.</p>
@@ -6250,13 +7004,13 @@ Return ONLY valid JSON in this exact shape:
                 const emptyState = `<div class="bg-white border border-dashed border-rose-300 rounded-2xl p-10 text-center">
                     <div class="w-16 h-16 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mx-auto text-2xl"><i class="fas fa-book-open-reader"></i></div>
                     <h4 class="text-xl font-bold text-slate-800 mt-4">No lessons yet</h4>
-                    <p class="text-sm text-slate-500 mt-2 max-w-md mx-auto">Lessons are your AI-prepared advance reading. The app reads your ready study materials and syllabus topics, then writes one structured lesson per provision — all connected discussions for the same provision stay in one lesson — with a General Rule, Elements, Exceptions, Illustrations, Related Provisions, and an Add Notes box for class discussion.</p>
+                    <p class="text-sm text-slate-500 mt-2 max-w-md mx-auto">Lessons are your AI-prepared advance reading. The app reads your ready study materials and syllabus topics, then writes a deep, professor-style lesson per provision — all connected discussions for the same provision stay in one lesson — with a General Rule, Why It Matters, Plain Language (Tagalog/Taglish), Elements, Exceptions, Key Distinctions, Analysis Framework, Illustrations, Common Traps, Check Yourself Q&amp;A, Related Provisions, and an Add Notes box for class discussion.</p>
                     <div class="flex flex-wrap justify-center gap-2 mt-4 text-xs font-bold">
                         <span class="px-3 py-1.5 rounded-full ${readyMaterialCount ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-folder-open mr-1"></i>${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'}</span>
                         <span class="px-3 py-1.5 rounded-full ${syllabusCount ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-list-check mr-1"></i>${syllabusCount} syllabus topic${syllabusCount === 1 ? '' : 's'}</span>
                     </div>
                     <div class="flex flex-wrap justify-center gap-2 mt-6">
-                        <button onclick="window.appHandlers.generateLessons('${this.subjectId}')" class="bg-rose-600 hover:bg-rose-700 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>Generate Lessons</button>
+                        <button onclick="window.appHandlers.generateLessons('${this.subjectId}')" class="bg-rose-600 hover:bg-rose-700 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-sm"><i class="fas fa-wand-magic-sparkles mr-2"></i>Generate Genius Lessons</button>
                         <button onclick="window.appHandlers.showSubjectMaterials()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg text-sm font-bold"><i class="fas fa-folder-open mr-2"></i>Open Materials</button>
                         <button onclick="window.appHandlers.showSubjectSyllabus()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-lg text-sm font-bold"><i class="fas fa-list-check mr-2"></i>Open Syllabus Tracker</button>
                     </div>
@@ -6273,9 +7027,9 @@ Return ONLY valid JSON in this exact shape:
                             </div>
                         </div>
                         <div class="bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 rounded-2xl p-6 text-white shadow-md">
-                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold">Advance Reading · One Lesson per Provision</p>
-                            <h3 class="text-2xl md:text-3xl font-bold serif-text mt-1">Lessons</h3>
-                            <p class="text-sm text-rose-50 mt-2 max-w-2xl">Read the prepared lesson before class, then type your notes under each lesson while your professor discusses it. Notes save automatically.</p>
+                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold">Genius Lessons · One Lesson per Provision</p>
+                            <h3 class="text-2xl md:text-3xl font-bold serif-text mt-1">Genius Lessons</h3>
+                            <p class="text-sm text-rose-50 mt-2 max-w-2xl">Read the professor-style lesson before class, reveal the Check Yourself answers, then type your notes under each lesson while your professor discusses it. Notes save automatically.</p>
                             <div class="flex flex-wrap gap-2 mt-4 text-xs font-bold">
                                 <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-folder-open mr-1"></i>${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'}</span>
                                 <span class="px-3 py-1.5 rounded-full bg-white/20 text-white"><i class="fas fa-list-check mr-1"></i>${syllabusCount} syllabus topic${syllabusCount === 1 ? '' : 's'}</span>
@@ -6299,8 +7053,42 @@ Return ONLY valid JSON in this exact shape:
                 const related = list(lesson.relatedProvisions).filter(item => item && (item.label || item.description || item.application));
                 const drills = list(lesson.drills).filter(item => item && list(item.items).length >= 2);
                 const keyPoints = list(lesson.keyPoints).filter(Boolean);
+                const distinctions = list(lesson.distinctions).filter(item => item && (item.title || item.explanation));
+                const analysisFramework = list(lesson.analysisFramework).filter(item => item && (item.title || item.explanation));
+                const commonTraps = list(lesson.commonTraps).filter(Boolean);
+                const checkYourself = list(lesson.checkYourself).filter(item => item && (item.question || item.answer));
                 const provisionBadge = lesson.provision ? `<span class="inline-flex items-center px-3 py-1 rounded-full bg-rose-100 text-rose-700 text-xs font-bold tracking-wide">${esc(lesson.provision)}</span>` : '';
                 const sectionTitle = (icon, text, tone) => `<h5 class="text-[11px] font-bold uppercase tracking-wider ${tone} flex items-center gap-2 mb-2"><i class="fas ${icon}"></i>${text}</h5>`;
+                const whyItMattersHtml = lesson.whyItMatters ? `<div class="mt-4 bg-indigo-50/70 border border-indigo-200 rounded-xl p-4">
+                    ${sectionTitle('fa-compass', 'Why It Matters', 'text-indigo-700')}
+                    <p class="text-sm text-indigo-950 leading-relaxed whitespace-pre-line">${esc(lesson.whyItMatters)}</p>
+                </div>` : '';
+                const plainLanguageHtml = lesson.plainLanguage ? `<div class="mt-4 bg-emerald-50 border border-emerald-200 rounded-xl p-4">
+                    ${sectionTitle('fa-comments', 'Plain Language · Tagalog / Taglish', 'text-emerald-700')}
+                    <p class="text-sm text-emerald-950 leading-relaxed whitespace-pre-line">${esc(lesson.plainLanguage)}</p>
+                </div>` : '';
+                const distinctionsHtml = distinctions.length ? `<div class="mt-5">
+                    ${sectionTitle('fa-scale-balanced', 'Key Distinctions', 'text-slate-500')}
+                    <div class="space-y-2">${distinctions.map(item => `<div class="bg-white border border-slate-200 rounded-xl p-3 text-sm">
+                        ${item.title ? `<p class="font-bold text-slate-800">${esc(item.title)}</p>` : ''}
+                        ${item.explanation ? `<p class="text-slate-700 leading-relaxed mt-0.5 whitespace-pre-line">${esc(item.explanation)}</p>` : ''}
+                    </div>`).join('')}</div>
+                </div>` : '';
+                const frameworkHtml = analysisFramework.length ? `<div class="mt-5">
+                    ${sectionTitle('fa-route', 'Analysis Framework', 'text-violet-600')}
+                    <ol class="space-y-1.5">${analysisFramework.map((item, i) => `<li class="flex gap-2 text-sm text-slate-700 leading-relaxed"><span class="flex-shrink-0 w-5 h-5 rounded-full bg-violet-100 text-violet-700 text-[11px] font-bold flex items-center justify-center mt-0.5">${i + 1}</span><span>${item.title ? `<strong class="text-violet-900">${esc(item.title)}${item.explanation ? ' —' : ''}</strong>` : ''}${item.explanation ? ` <span class="whitespace-pre-line">${esc(item.explanation)}</span>` : ''}</span></li>`).join('')}</ol>
+                </div>` : '';
+                const trapsHtml = commonTraps.length ? `<div class="mt-5 bg-red-50 border border-red-200 rounded-xl p-4">
+                    ${sectionTitle('fa-triangle-exclamation', 'Common Traps', 'text-red-700')}
+                    <ul class="space-y-1.5">${commonTraps.map(trap => `<li class="flex gap-2 text-sm text-red-900 leading-relaxed"><i class="fas fa-xmark text-[10px] text-red-500 mt-1.5 flex-shrink-0"></i><span class="whitespace-pre-line">${esc(trap)}</span></li>`).join('')}</ul>
+                </div>` : '';
+                const checkHtml = checkYourself.length ? `<div class="mt-5 bg-amber-50/70 border border-amber-200 rounded-xl p-4">
+                    ${sectionTitle('fa-circle-question', 'Check Yourself', 'text-amber-700')}
+                    <div class="space-y-2.5">${checkYourself.map((item, i) => `<details class="group bg-white/80 border border-amber-200 rounded-lg p-3">
+                        <summary class="cursor-pointer select-none flex gap-2 text-sm font-bold text-amber-900"><i class="fas fa-chevron-right text-xs mt-1 transition group-open:rotate-90"></i><span>${i + 1}. ${esc(item.question || 'Question')}</span></summary>
+                        ${item.answer ? `<p class="mt-2 pl-5 text-sm text-slate-700 leading-relaxed whitespace-pre-line"><span class="font-bold text-amber-800">Model answer:</span> ${esc(item.answer)}</p>` : ''}
+                    </details>`).join('')}</div>
+                </div>` : '';
                 const elementHtml = elements.length ? `<div class="mt-4">
                     ${sectionTitle('fa-list-ol', 'Elements', 'text-slate-500')}
                     <ol class="space-y-1.5">${elements.map((item, i) => `<li class="flex gap-2 text-sm text-slate-700 leading-relaxed"><span class="flex-shrink-0 w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold flex items-center justify-center mt-0.5">${i + 1}</span><span><strong class="text-slate-800">${esc(item.title)}${item.explanation ? ' —' : ''}</strong>${item.explanation ? ` <span class="whitespace-pre-line">${esc(item.explanation)}</span>` : ''}</span></li>`).join('')}</ol>
@@ -6368,7 +7156,7 @@ Return ONLY valid JSON in this exact shape:
                             ${sectionTitle('fa-gavel', 'General Rule', 'text-rose-600')}
                             <p class="text-sm md:text-[15px] font-semibold text-slate-800 leading-relaxed whitespace-pre-line">${esc(lesson.generalRule)}</p>
                         </div>` : ''}
-                        ${elementHtml}${exceptionHtml}${eteHtml}${illustrationHtml}${drillHtml}${codalHtml}${keyPointsHtml}${memoryAidHtml}${relatedHtml}${sourceHtml}
+                        ${whyItMattersHtml}${plainLanguageHtml}${elementHtml}${exceptionHtml}${eteHtml}${distinctionsHtml}${frameworkHtml}${illustrationHtml}${trapsHtml}${drillHtml}${checkHtml}${codalHtml}${keyPointsHtml}${memoryAidHtml}${relatedHtml}${sourceHtml}
                         <div class="mt-6 pt-4 border-t border-slate-200 lesson-notes-block" data-lesson-notes="${id}">
                             <div class="flex items-center justify-between gap-2 mb-2">
                                 <label for="lesson-notes-${id}" class="text-sm font-bold text-slate-800 flex items-center gap-2"><i class="fas fa-pen-to-square text-rose-500"></i>Add Notes</label>
@@ -9722,8 +10510,14 @@ Evaluate my response strictly against the ALAC framework:
         } else {
             el.removeAttribute('style');
         }
-        el.removeAttribute('class');
         el.removeAttribute('id');
+        const safeExactClasses = new Set(['note-template-block', 'subject-master-reviewer', 'genius-reviewer']);
+        const safeClassPrefixes = ['rev-', 'reviewer-'];
+        const keptClasses = String(el.getAttribute('class') || '').split(/\s+/).filter(cls =>
+            cls && (safeExactClasses.has(cls) || safeClassPrefixes.some(prefix => cls.startsWith(prefix)))
+        );
+        if (keptClasses.length) el.setAttribute('class', keptClasses.join(' '));
+        else el.removeAttribute('class');
         // Convert empty block wrappers to paragraphs
         if (el.tagName === 'DIV' && !el.querySelector('p, br, h1, h2, h3, h4, h5, h6, ul, ol, table')) {
             const p = document.createElement('p');
@@ -13466,13 +14260,13 @@ initPomoPosition: () => {
                 const syllabusCount = (view.syllabusData || []).length;
                 const existingCount = LessonUtils.consolidateLessonList(view.lessonsData || []).lessons.length;
                 Modal.show({
-                    title: '<i class="fas fa-wand-magic-sparkles text-rose-600"></i> Generate Lessons',
+                    title: '<i class="fas fa-wand-magic-sparkles text-rose-600"></i> Generate Genius Lessons',
                     hideSubmit: false,
                     content: `
                         <div class="bg-rose-50 border border-rose-200 rounded-xl p-4 text-sm text-rose-900">
-                            <p class="font-bold">AI-prepared advance reading — one lesson per provision</p>
+                            <p class="font-bold">AI-prepared deep advance reading — one Genius Lesson per provision</p>
                             <p class="mt-1 text-rose-800">All discussions connected to the same provision stay in one lesson card. Generating more lessons for a provision you already have updates that lesson instead of adding another card.</p>
-                            <p class="mt-1 text-rose-800">Each lesson includes the General Rule, Elements, Exceptions, Exceptions to the Exceptions (if any), Illustrations, Related Provisions and their application, a codal text section, an enumeration drill, and an Add Notes box.</p>
+                            <p class="mt-1 text-rose-800">Each Genius Lesson teaches like a law professor: General Rule, Why It Matters, Plain Language (Tagalog/Taglish), Elements, Exceptions, Exceptions to the Exceptions, Key Distinctions, Analysis Framework, Illustrations, Common Traps, Enumeration Drill, Check Yourself Q&amp;A, Related Provisions, and a codal text section.</p>
                         </div>
                         <div class="mt-4 flex flex-wrap gap-2 text-xs font-bold">
                             <span class="px-3 py-1.5 rounded-full ${readyMaterials.length ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-folder-open mr-1"></i>${readyMaterials.length} ready material${readyMaterials.length === 1 ? '' : 's'}</span>
@@ -13504,7 +14298,7 @@ initPomoPosition: () => {
                         </div>
                         ${!existingCount ? '<p class="text-xs text-slate-400 mt-1">You currently have no lessons for this subject.</p>' : `<p class="text-xs text-slate-400 mt-1">You currently have ${existingCount} lesson${existingCount === 1 ? '' : 's'}. “Add new lessons” keeps them; “Replace” removes them only after the new lessons are saved.</p>`}
                         <p class="text-xs text-slate-400 mt-2"><i class="fas fa-clock mr-1"></i>Lessons are generated one at a time so the AI does not cut off. This may take a minute.</p>`,
-                    submitText: 'Generate Lessons',
+                    submitText: 'Generate Genius Lessons',
                     submitClass: 'px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 text-sm font-bold',
                     onSubmit: async () => {
                         const focus = (document.getElementById('lesson-gen-focus')?.value || '').trim();
@@ -15268,6 +16062,105 @@ sendBarExamMessage: async () => {
                 if (note) window.appHandlers.openNote(note.id, note.title, note.content, null);
             },
 
+            generateAiMasterReviewer: async (subjectId) => {
+                const notebook = views.subject_notebook;
+                if (!notebook || notebook.subjectId !== subjectId) {
+                    alert('Open the subject notebook before generating its reviewer.');
+                    return;
+                }
+                if (notebook.geniusReviewerGenerating) {
+                    alert('The AI Genius Master Reviewer is still being generated. Please wait for it to finish.');
+                    return;
+                }
+                const apiKey = localStorage.getItem('gemini_api_key') || '';
+                if (!apiKey) {
+                    alert('Please set your Gemini API Key in AI Settings first.');
+                    return;
+                }
+
+                const allNotes = (notebook.notesData || []).filter(n => (n.sectionId || 'class_notes') !== 'master_outline');
+                const codalNotes = allNotes.filter(n => (n.sectionId || 'class_notes') === 'codal_provisions');
+                const classNotes = allNotes.filter(n => (n.sectionId || 'class_notes') === 'class_notes');
+                const caseAnalysisNotes = allNotes.filter(n => (n.sectionId || 'class_notes') === 'case_digests');
+                const digests = (notebook.linkedDigests ? notebook.linkedDigests() : []).map(d => DigestUtils.normalize(d));
+                const doctrines = notebook.linkedDoctrines ? notebook.linkedDoctrines() : [];
+                const readyMaterials = (notebook.materialsData || []).filter(m => (m.extractionStatus || m.status) === 'ready');
+                const syllabus = (notebook.syllabusData || []).map(item => String(item?.title || '').trim()).filter(Boolean);
+
+                if (!allNotes.length && !digests.length && !doctrines.length && !readyMaterials.length && !syllabus.length) {
+                    alert('Add notebook pages, ready study materials, linked cases, doctrines, or syllabus topics first before generating the AI Genius Master Reviewer.');
+                    return;
+                }
+
+                notebook.geniusReviewerGenerating = true;
+                MasterReviewerProgress.show('Planning your Genius Reviewer…', 'Reading your notes, materials, linked cases, doctrines, and syllabus.', 4);
+                try {
+                    const result = await GeniusReviewer.generate({
+                        apiKey,
+                        subjectName: notebook.subjectName || 'Law Subject',
+                        notes: allNotes,
+                        codalNotes,
+                        classNotes,
+                        caseNotes: caseAnalysisNotes,
+                        digests,
+                        doctrines,
+                        syllabus,
+                        materials: notebook.materialsData || [],
+                        onProgress: (label, detail, percent) => {
+                            MasterReviewerProgress.update(label, detail, Math.min(86, Number(percent || 4)));
+                        }
+                    });
+
+                    MasterReviewerProgress.update('Assembling the Genius Reviewer…', 'Building the Big Picture, deep-dive chapters, and preserved source appendix.', 88);
+                    const appendixHtml = GeniusReviewer.buildAppendix({
+                        codalNotes,
+                        classNotes,
+                        caseNotes: caseAnalysisNotes,
+                        digests,
+                        doctrines
+                    });
+                    const generatedDate = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+                    const coverage = `${result.sections.length} deep-dive chapter${result.sections.length === 1 ? '' : 's'} • ${allNotes.length} notebook page${allNotes.length === 1 ? '' : 's'} • ${digests.length} linked case${digests.length === 1 ? '' : 's'} • ${doctrines.length} doctrine${doctrines.length === 1 ? '' : 's'} • ${result.searchedMaterials} uploaded material${result.searchedMaterials === 1 ? '' : 's'}`;
+                    const docHtml = GeniusReviewer.buildDocument({
+                        subjectName: notebook.subjectName || 'Subject',
+                        generatedDate,
+                        coverage,
+                        plan: result.plan,
+                        overviewHtml: result.overviewHtml,
+                        sections: result.sections,
+                        appendixHtml,
+                        sources: result.sources,
+                        modelLabels: result.modelLabels
+                    });
+                    const wrappedContent = `<div class="note-template-block subject-master-reviewer">${docHtml}</div>`;
+                    const title = `${notebook.subjectName || 'Subject'} — Genius Master Reviewer`;
+
+                    MasterReviewerProgress.update('Saving your Genius Reviewer safely…', 'Storing the reviewer in Firestore-safe cloud parts.', 90);
+                    const saved = await GeniusReviewer.saveDocument({
+                        notebook,
+                        subjectId,
+                        wrappedContent,
+                        title,
+                        generationKey: 'subject_genius_reviewer_v1',
+                        engine: 'genius'
+                    });
+
+                    notebook.activePanel = 'notes';
+                    notebook.activeNoteId = saved.noteId;
+                    notebook.renderSidebar();
+                    MasterReviewerProgress.update('Genius Reviewer complete.', `${saved.count} cloud part${saved.count === 1 ? '' : 's'} saved successfully. Opening your reviewer…`, 100);
+                    await new Promise(resolve => setTimeout(resolve, 450));
+                    MasterReviewerProgress.hide();
+                    await window.appHandlers.openNote(saved.noteId, title, saved.placeholder || wrappedContent, null);
+                } catch (error) {
+                    MasterReviewerProgress.hide();
+                    console.error('AI Genius Master Reviewer generation failed:', error);
+                    alert(`Could not generate the Genius Master Reviewer: ${error.message || error}`);
+                } finally {
+                    notebook.geniusReviewerGenerating = false;
+                }
+            },
+
            generateMasterReviewer: async (subjectId) => {
             const notebook = views.subject_notebook;
             if (!notebook || notebook.subjectId !== subjectId) {
@@ -15577,7 +16470,8 @@ sendBarExamMessage: async () => {
                     note.generated === true &&
                     (note.noteType === 'master_reviewer_generated' ||
                      note.generationKey === 'subject_master_reviewer_v2' ||
-                     note.generationKey === 'subject_master_reviewer_v3_chunked')
+                     note.generationKey === 'subject_master_reviewer_v3_chunked' ||
+                     note.generationKey === 'subject_genius_reviewer_v1')
                 );
 
                 let reviewerNoteId = existing?.id || null;
@@ -15654,6 +16548,22 @@ sendBarExamMessage: async () => {
             .reviewer-title { column-span: all; text-align: center; font-size: 16px; font-weight: 700; text-transform: uppercase; border-bottom: 2px solid #1e293b; padding-bottom: 4px; margin: 0 0 6px; }
             .rev-section { font-size: 11px; font-weight: 700; text-transform: uppercase; margin: 6px 0 4px; break-after: avoid; }
             .rev-block { break-inside: avoid; margin-bottom: 6px; }
+            .rev-block.rev-ai-section { break-inside: auto; margin-bottom: 7px; }
+            .rev-ai-block { border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 5px; margin: 3px 0 5px; background: #fff; }
+            .rev-ai-overview { background: #eef2ff; border-color: #a5b4fc; }
+            .rev-ai-block h3 { font-size: 10px; font-weight: 700; margin: 5px 0 2px; break-after: avoid; }
+            .rev-ai-block h4 { font-size: 9px; font-weight: 700; color: #3730a3; margin: 5px 0 2px; padding-left: 3px; border-left: 2px solid #818cf8; break-after: avoid; }
+            .rev-ai-block h5 { font-size: 8.5px; font-weight: 700; color: #4338ca; margin: 4px 0 1px; break-after: avoid; }
+            .rev-ai-block p, .rev-ai-block li { font-size: 8.5px; line-height: 1.4; margin: 0 0 2px; }
+            .rev-ai-block ul, .rev-ai-block ol { margin: 2px 0 4px; padding-left: 12px; }
+            .rev-ai-block blockquote { margin: 3px 0 4px; padding: 3px 5px; border-left: 2px solid #818cf8; background: #f1f5ff; }
+            .rev-ai-block table { width: 100%; border-collapse: collapse; margin: 3px 0 5px; font-size: 8px; }
+            .rev-ai-block th, .rev-ai-block td { border: 1px solid #cbd5e1; padding: 2px 3px; vertical-align: top; text-align: left; }
+            .rev-ai-block th { background: #eef2ff; }
+            .rev-ai-block details { margin: 2px 0; border: 1px solid #e2e8f0; border-radius: 3px; padding: 2px 4px; background: #f8fafc; }
+            .rev-ai-block summary { font-weight: 700; color: #3730a3; }
+            .rev-ai-sources { font-size: 7.5px; color: #475569; margin: 2px 0 0; }
+            .rev-appendix { column-span: all; margin-top: 6px; border-top: 1px solid #cbd5e1; padding-top: 4px; }
             .rev-block h3 { font-size: 10.5px; font-weight: 700; margin: 0 0 2px; }
             .rev-cite { font-weight: 400; font-style: italic; font-size: 9px; color: #475569; }
             .rev-block p { margin: 0 0 3px; text-align: justify; }
@@ -15672,6 +16582,7 @@ sendBarExamMessage: async () => {
             .rev-match-reason, .rev-derived, .rev-guidance { font-size: 8px; color: #64748b; }
             </style></head><body>${docHtml}</body></html>`);
             printWindow.document.close();
+            printWindow.document.querySelectorAll('details').forEach(item => { item.open = true; });
             setTimeout(() => printWindow.print(), 600);
             },
 
