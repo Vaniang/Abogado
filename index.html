@@ -870,7 +870,7 @@
     <aside id="ask-lex-drawer" aria-label="Ask Lex contextual tutor">
         <div class="bg-gradient-to-r from-slate-900 to-indigo-900 text-white p-5 flex-shrink-0">
             <div class="flex items-start justify-between gap-3">
-                <div><p class="text-[10px] uppercase tracking-[.24em] text-indigo-200 font-black">Contextual Tutor</p><h3 class="text-xl font-black mt-1"><i class="fas fa-wand-magic-sparkles text-amber-300 mr-2"></i>Ask Lex</h3><p id="ask-lex-context-label" class="text-xs text-indigo-100/80 mt-1">General Philippine-law tutor</p></div>
+                <div><p class="text-[10px] uppercase tracking-[.24em] text-indigo-200 font-black">Contextual Tutor</p><h3 class="text-xl font-black mt-1"><i class="fas fa-wand-magic-sparkles text-amber-300 mr-2"></i>Ask Lex</h3><p id="ask-lex-context-label" class="text-xs text-indigo-100/80 mt-1">Materials + Philippine law tutor</p></div>
                 <button onclick="window.appHandlers.closeLexTutor()" class="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20"><i class="fas fa-times"></i></button>
             </div>
         </div>
@@ -887,7 +887,7 @@
             </div>
         </div>
         <div id="ask-lex-messages" class="flex-1 overflow-y-auto p-4 space-y-3 bg-white">
-            <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-950"><b>Ask Lex follows your workflow.</b><br>Switch between General, Subject, Case, and Bar modes. Subject and Case modes use your saved Lex data as context; Bar mode also uses your mastery signals.</div>
+            <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-950"><b>Ask Lex follows your workflow.</b><br>Switch between General, Subject, Case, and Bar modes. Subject and Case modes use your saved Lex data as context; Bar mode also uses your mastery signals. Every mode searches your uploaded materials first and may supplement with general Philippine law outside your materials, clearly labeled as outside-material.</div>
         </div>
         <div class="p-4 border-t border-slate-200 bg-slate-50 flex-shrink-0">
             <textarea id="ask-lex-input" rows="3" class="w-full p-3 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Ask a question…"></textarea>
@@ -3470,6 +3470,209 @@ async ocrPdf(file, onProgress = () => {}) {
 };
 
         // ============================================================
+        // UNIVERSAL SOURCE ENGINE — MATERIALS + OUTSIDE PHILIPPINE LAW
+        // Shared retrieval and source-labeling policy for AI tools.
+        // ============================================================
+        const LexSourceEngine = {
+            maxMaterials: 16,
+
+            ready(material) {
+                return Boolean(material) && (material.extractionStatus || material.status) === 'ready';
+            },
+
+            emptyResult() {
+                return { excerpts: '', sources: [], chunks: [], searched: 0, searchable: 0 };
+            },
+
+            timeMs(value) {
+                try { return typeof Utils !== 'undefined' && Utils.timestampMillis ? Utils.timestampMillis(value) : 0; }
+                catch (_) { return 0; }
+            },
+
+            async resolveMaterials({ subjectId = '', subjectName = '' } = {}) {
+                const notebook = typeof views !== 'undefined' ? views.subject_notebook : null;
+                const notebookMaterials = Array.isArray(notebook?.materialsData) ? notebook.materialsData : [];
+                if (subjectId && notebook?.subjectId === subjectId && notebookMaterials.length) return notebookMaterials;
+                if (subjectId) {
+                    try { return await AppDB.whereAll('materials', 'subjectId', '==', subjectId); }
+                    catch (error) { console.warn('Material lookup failed:', error); }
+                }
+                if (subjectName && notebook?.subjectName === subjectName && notebookMaterials.length) return notebookMaterials;
+                if (subjectName) {
+                    try {
+                        const subjects = await AppDB.all('subjects');
+                        const match = subjects.find(subject => String(subject?.name || '').trim().toLowerCase() === String(subjectName).trim().toLowerCase());
+                        if (match?.id) {
+                            const list = await AppDB.whereAll('materials', 'subjectId', '==', match.id);
+                            if (list.length) return list;
+                        }
+                    } catch (error) { console.warn('Subject material lookup failed:', error); }
+                }
+                try { return await AppDB.all('materials'); }
+                catch (error) { console.warn('Material lookup failed:', error); return []; }
+            },
+
+            async collect(query = '', options = {}) {
+                const text = String(query || '').trim();
+                if (!text) return this.emptyResult();
+                const { materials = null, limit = 8, maxCharacters = 32000, perChunkLimit = 9000, includeDistributed = true } = options;
+                let readyMaterials = Array.isArray(materials) ? materials.slice() : await this.resolveMaterials(options);
+                readyMaterials = readyMaterials
+                    .filter(material => this.ready(material))
+                    .sort((a, b) => this.timeMs(b.updated || b.created) - this.timeMs(a.updated || a.created))
+                    .slice(0, this.maxMaterials);
+
+                const entries = [];
+                for (const material of readyMaterials) {
+                    if (!material?.id) continue;
+                    try {
+                        const chunks = await MaterialUtils.getChunks(material.id);
+                        if (chunks.length) entries.push({ material, chunks });
+                    } catch (error) {
+                        console.warn('Material search skipped:', material.title || material.filename || material.id, error);
+                    }
+                }
+
+                const picked = this.select(entries, text, limit, maxCharacters, includeDistributed);
+                return {
+                    excerpts: this.format(picked, perChunkLimit),
+                    sources: this.sourcesFrom(picked),
+                    chunks: picked,
+                    searched: readyMaterials.length,
+                    searchable: entries.length
+                };
+            },
+
+            select(entries = [], query = '', limit = 8, maxCharacters = 32000, includeDistributed = true) {
+                if (!entries.length) return [];
+                const keywords = MaterialUtils.tokenize(query || '');
+                const selected = [];
+                const seen = new Set();
+                const add = item => {
+                    const key = `${item.material?.id || item.material?.title || 'material'}:${item.chunk?.id || item.chunk?.order || item.index}`;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    selected.push(item);
+                };
+
+                if (keywords.length) {
+                    const phrase = String(query || '').trim().toLowerCase();
+                    const scored = [];
+                    const matchedMaterials = new Set();
+                    entries.forEach(({ material, chunks }, mIndex) => {
+                        (chunks || []).forEach((chunk, index) => {
+                            const lower = String(chunk?.text || '').toLowerCase();
+                            let score = 0;
+                            keywords.forEach(keyword => {
+                                const matches = lower.split(keyword).length - 1;
+                                if (matches > 0) score += Math.min(matches, 8) * (keyword.length > 6 ? 3 : 2);
+                            });
+                            if (phrase.length > 8 && lower.includes(phrase)) score += 20;
+                            if (score > 0) {
+                                scored.push({ material, chunk, score, mIndex, index });
+                                matchedMaterials.add(material?.id || material?.title || mIndex);
+                            }
+                        });
+                    });
+                    scored
+                        .sort((a, b) => b.score - a.score || a.mIndex - b.mIndex || a.index - b.index)
+                        .forEach(add);
+
+                    if (includeDistributed && selected.length < limit) {
+                        const fallbackAll = !selected.length;
+                        const perMaterial = Math.max(1, Math.ceil(limit / Math.max(1, fallbackAll ? entries.length : matchedMaterials.size)));
+                        entries.forEach(({ material, chunks }, mIndex) => {
+                            if (!fallbackAll && !matchedMaterials.has(material?.id || material?.title || mIndex)) return;
+                            const list = chunks || [];
+                            if (!list.length) return;
+                            for (let i = 0; i < perMaterial; i++) {
+                                const index = perMaterial === 1 ? 0 : Math.round(i * (list.length - 1) / (perMaterial - 1));
+                                add({ material, chunk: list[index], score: 0, mIndex, index });
+                            }
+                        });
+                    }
+                } else if (includeDistributed) {
+                    const perMaterial = Math.max(1, Math.ceil(limit / entries.length));
+                    entries.forEach(({ material, chunks }, mIndex) => {
+                        const list = chunks || [];
+                        if (!list.length) return;
+                        for (let i = 0; i < perMaterial; i++) {
+                            const index = perMaterial === 1 ? 0 : Math.round(i * (list.length - 1) / (perMaterial - 1));
+                            add({ material, chunk: list[index], score: 0, mIndex, index });
+                        }
+                    });
+                }
+
+                const picked = [];
+                let usedCharacters = 0;
+                for (const item of selected) {
+                    if (picked.length >= limit) break;
+                    const length = String(item.chunk?.text || '').length;
+                    if (picked.length && usedCharacters + length > maxCharacters) continue;
+                    picked.push(item);
+                    usedCharacters += length;
+                }
+                return picked.sort((a, b) => (a.mIndex - b.mIndex) || (a.index - b.index));
+            },
+
+            format(picked = [], perChunkLimit = 9000) {
+                return picked.map(item => {
+                    const title = item.material?.title || item.material?.filename || 'Uploaded Material';
+                    const page = MaterialUtils.pageLabel(item.chunk);
+                    let text = String(item.chunk?.text || '').trim();
+                    if (text.length > perChunkLimit) text = `${text.slice(0, perChunkLimit)}…`;
+                    return `SOURCE: ${title} (${page})\n${text}`;
+                }).join('\n\n---\n\n').trim();
+            },
+
+            sourcesFrom(picked = []) {
+                const map = new Map();
+                picked.forEach(item => {
+                    const title = item.material?.title || item.material?.filename || 'Uploaded Material';
+                    const key = item.material?.id || title;
+                    if (!map.has(key)) map.set(key, { title, pages: new Set() });
+                    MaterialUtils.sourcePages([item.chunk]).forEach(page => map.get(key).pages.add(page));
+                });
+                return [...map.values()].map(source => ({
+                    title: source.title,
+                    pages: [...source.pages].sort((a, b) => a - b)
+                })).slice(0, 8);
+            },
+
+            describeSources(sources = []) {
+                if (!sources.length) return '';
+                return `Sources: ${sources.map(source => `${source.title}${source.pages?.length ? ` (pp. ${source.pages.join(', ')})` : ''}`).join('; ')}`.slice(0, 480);
+            },
+
+            describeSearch(result = {}) {
+                const sources = result.sources || [];
+                if (sources.length) return `Uploaded materials searched: ${sources.map(source => `${source.title}${source.pages?.length ? ` (pp. ${source.pages.join(', ')})` : ''}`).join(' • ')}`.slice(0, 520);
+                if (Number(result.searched) > 0) return `${Number(result.searched)} uploaded material${Number(result.searched) === 1 ? '' : 's'} searched — no matching passage retrieved; answer may rely on outside Philippine law.`;
+                return 'No uploaded materials available to search — answer may rely on outside Philippine law.';
+            },
+
+            banner(result = {}, label = 'Uploaded materials') {
+                const esc = typeof Security !== 'undefined' && Security.escapeHTML ? Security.escapeHTML : (value => String(value ?? ''));
+                const sources = result.sources || [];
+                if (sources.length) {
+                    const summary = sources.map(source => `${esc(source.title)}${source.pages?.length ? ` (pp. ${source.pages.join(', ')})` : ''}`).join(' • ');
+                    return `<div class="mb-3 p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 leading-relaxed"><b><i class="fas fa-book-open mr-1"></i>${esc(label)} searched:</b> ${summary}. Supplemented with general Philippine law outside your materials where the excerpts do not cover a point.</div>`;
+                }
+                if (Number(result.searched) > 0) {
+                    return `<div class="mb-3 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 leading-relaxed"><b><i class="fas fa-search mr-1"></i>${esc(label)} searched:</b> ${Number(result.searched)} ready material${Number(result.searched) === 1 ? '' : 's'} searched, but no matching passage was retrieved. This answer uses additional Philippine law outside your materials.</div>`;
+                }
+                return `<div class="mb-3 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 leading-relaxed"><b><i class="fas fa-book mr-1"></i>No uploaded materials available to search.</b> This answer uses general Philippine law outside your materials.</div>`;
+            },
+
+            policy(mode = '') {
+                const caseRule = mode === 'case'
+                    ? `\n- CASE MODE: The saved case digest supplied in CONTEXT is the primary provided source. Use it first. Any additional law, doctrine, or jurisprudence beyond the digest must be clearly labeled "Outside the saved digest (general Philippine law)" and the digest must not be misquoted as containing it.`
+                    : '';
+                return `UNIVERSAL SOURCE POLICY:\n- You may use BOTH the provided sources below (the uploaded material excerpts and saved Lex context/digest) AND accurate additional Philippine law, doctrines, and Supreme Court jurisprudence from outside the material.\n- Use the provided sources first whenever they are relevant. Cite an uploaded material passage immediately in square brackets using the exact SOURCE title and page label supplied, e.g. [Obligations and Contracts Reviewer, p. 42]. Never use a page number that is not shown, and never claim a material says something its excerpt does not support.\n- When the provided sources do not cover a point, or are incomplete, outdated, or wrong, supplement with accurate general Philippine law and jurisprudence outside the material. Clearly label that supplemental content as outside the provided materials (for example, "Outside the uploaded materials (general Philippine law):") so the student can distinguish it from their materials.\n- Provided materials do not override controlling Philippine law or Supreme Court jurisprudence. If they conflict, follow controlling law and briefly explain the difference.\n- Never fabricate statutes, articles, sections, case names, G.R. numbers, dates, doctrines, or quotations. If an exact citation cannot be reliably recalled, say it needs verification instead of inventing one.${caseRule}`;
+            }
+        };
+
+        // ============================================================
         // SUBJECT LESSONS — ADVANCE READING FROM MATERIALS + SYLLABUS
         // ============================================================
         const LessonProgress = {
@@ -4035,7 +4238,7 @@ THE STUDENT NEEDS:
 
 ACCURACY AND STYLE RULES:
 1. Use Philippine law and well-established Supreme Court doctrine. Never fabricate cases, G.R. numbers, dates, ponentes, or quotations. If an authority is uncertain, omit the citation or say "verify".
-2. Prefer the uploaded excerpts for the lesson's emphasis, examples, and coverage; never contradict controlling law.
+2. Prefer the uploaded excerpts for the lesson's emphasis, examples, and coverage; never contradict controlling law. If the excerpts do not cover a required point, you may rely on accurate Philippine law and jurisprudence outside the material, but never present outside-material content as if it came from the uploaded excerpts.
 3. Plain text only inside JSON values: no HTML, no Markdown symbols (no **, #, or backticks). Newlines inside longer strings are allowed.
 4. Be accurate and concise enough for advance reading; this is not a treatise.
 5. Empty lists must be []; never use null.
@@ -4734,7 +4937,7 @@ Return ONLY valid JSON in this exact shape:
             htmlText(html = '') { return Utils.htmlToText(html).slice(0, 7000); },
             compactList(items = [], mapper, limit = 12) { return items.slice(0, limit).map(mapper).filter(Boolean).join('\n\n'); },
             async subjectContext(subjectId, question = '') {
-                if (!subjectId) return { label: 'No subject selected', context: '' };
+                if (!subjectId) return { label: 'No subject selected', context: '', sources: [], materialSearch: LexSourceEngine.emptyResult() };
                 const subject = this.subjects.find(s => s.id === subjectId) || (await AppDB.get('subjects', subjectId)).data() || {};
                 const [notes, vault, doctrines, digests, materials] = await Promise.all([
                     AppDB.whereAll('notes', 'subjectId', '==', subjectId),
@@ -4746,34 +4949,71 @@ Return ONLY valid JSON in this exact shape:
                 const subjectName = subject.name || 'Selected Subject';
                 const linkedDoctrines = doctrines.filter(d => (Array.isArray(d.subjectIds) && d.subjectIds.includes(subjectId)) || d.primarySubjectId === subjectId || d.subjectName === subjectName);
                 const linkedDigests = digests.map(d => DigestUtils.normalize(d)).filter(d => (Array.isArray(d.subjectIds) && d.subjectIds.includes(subjectId)) || d.primarySubjectId === subjectId || d.subject === subjectName || d.subjectName === subjectName);
-                const noteContext = this.compactList(notes, n => `NOTE: ${n.title || 'Untitled'}\n${this.htmlText(n.content || '')}`, 10);
-                const vaultContext = this.compactList(vault, v => `VAULT: ${v.title || v.topic || 'Untitled'}\n${String(v.plainText || v.content || '').slice(0, 4500)}`, 10);
-                const doctrineContext = this.compactList(linkedDoctrines, d => `DOCTRINE: ${d.article || d.topic || 'General'} — ${d.caseTitle || ''}\n${d.definition || d.doctrine || ''}\nRULE: ${d.generalRule || ''}\nAPPLICATION: ${d.application || ''}`, 10);
-                const digestContext = this.compactList(linkedDigests, d => `CASE: ${d.title}\nISSUE: ${d.issue}\nRULING: ${d.ruling}\nRATIO: ${d.ratioDecidendi}\nDOCTRINE: ${d.doctrine}`, 8);
-                const materialContext = this.compactList(materials, m => `MATERIAL: ${m.title || m.filename || 'Untitled'} — ${m.topic || ''} (${m.pageCount || '?'} pages; ${m.extractionStatus || m.status || 'uploaded'})`, 12);
-                const context = `SUBJECT: ${subjectName}\n\n${noteContext}\n\n${vaultContext}\n\n${doctrineContext}\n\n${digestContext}\n\n${materialContext}`.slice(0, 65000);
-                return { label: subjectName, context };
+                const materialSearch = question
+                    ? await LexSourceEngine.collect(question, { subjectId, materials, limit: 6, maxCharacters: 22000 })
+                    : LexSourceEngine.emptyResult();
+                const noteContext = this.compactList(notes, n => `NOTE: ${n.title || 'Untitled'}\n${this.htmlText(n.content || '')}`, 8).slice(0, 14000);
+                const vaultContext = this.compactList(vault, v => `VAULT: ${v.title || v.topic || 'Untitled'}\n${String(v.plainText || v.content || '').slice(0, 4500)}`, 8).slice(0, 12000);
+                const doctrineContext = this.compactList(linkedDoctrines, d => `DOCTRINE: ${d.article || d.topic || 'General'} — ${d.caseTitle || ''}\n${d.definition || d.doctrine || ''}\nRULE: ${d.generalRule || ''}\nAPPLICATION: ${d.application || ''}`, 8).slice(0, 9000);
+                const digestContext = this.compactList(linkedDigests, d => `CASE: ${d.title}\nISSUE: ${d.issue}\nRULING: ${d.ruling}\nRATIO: ${d.ratioDecidendi}\nDOCTRINE: ${d.doctrine}`, 6).slice(0, 9000);
+                const materialCatalog = this.compactList(materials, m => `MATERIAL: ${m.title || m.filename || 'Untitled'} — ${m.topic || ''} (${m.pageCount || '?'} pages; ${m.extractionStatus || m.status || 'uploaded'})`, 12).slice(0, 2500);
+                let materialSection;
+                if (question) {
+                    materialSection = materialSearch.excerpts
+                        ? `UPLOADED MATERIAL EXCERPTS (searched for this question — cite exact SOURCE titles and page labels):\n${materialSearch.excerpts}`
+                        : (materialSearch.searched
+                            ? `UPLOADED MATERIAL SEARCH: ${materialSearch.searched} ready uploaded material${materialSearch.searched === 1 ? '' : 's'} searched, but no relevant passage was retrieved for this question.`
+                            : 'UPLOADED MATERIAL SEARCH: no searchable uploaded material passages are available for this subject.');
+                } else {
+                    materialSection = materialCatalog ? `UPLOADED MATERIALS AVAILABLE:\n${materialCatalog}` : 'UPLOADED MATERIALS AVAILABLE: none';
+                }
+                const context = [`SUBJECT: ${subjectName}`, materialSection, noteContext, vaultContext, doctrineContext, digestContext].filter(Boolean).join('\n\n').slice(0, 68000);
+                return { label: subjectName, context, sources: materialSearch.sources || [], materialSearch };
             },
-            async caseContext(caseId) {
-                if (!caseId) return { label: 'No case selected', context: '' };
+            async caseContext(caseId, question = '') {
+                if (!caseId) return { label: 'No case selected', context: '', sources: [], materialSearch: LexSourceEngine.emptyResult() };
                 let d = this.cases.find(item => item.id === caseId);
                 if (!d) { const snap = await AppDB.get('digests', caseId); d = DigestUtils.normalize({ id: snap.id, ...snap.data() }); }
-                const context = `CASE: ${d.title}\nCITATION: ${d.citation || d.grNo || ''}\nSUBJECT: ${d.subject || d.subjectName || ''}\nTOPIC: ${d.topic || ''}\nFACTS:\n${d.facts}\n\nISSUE:\n${d.issue}\n\nRULING:\n${d.ruling}\n\nRATIO DECIDENDI:\n${d.ratioDecidendi}\n\nDOCTRINE:\n${d.doctrine}\n\nLEGAL BASIS:\n${d.codalProvision}\n\nGENERAL RULE:\n${d.generalRule}\n\nREQUISITES:\n${d.elementsRequisites}\n\nEXCEPTIONS:\n${d.exceptions}\n\nAPPLICATION:\n${d.supremeCourtApplication}\n\nPERSONAL NOTES:\n${d.personalNotes || ''}`.slice(0, 60000);
-                return { label: d.title || 'Selected Case', context };
+                const materialSearch = question
+                    ? await LexSourceEngine.collect(question, { subjectName: d.subject || d.subjectName || '', limit: 4, maxCharacters: 14000 })
+                    : LexSourceEngine.emptyResult();
+                const materialSection = question
+                    ? (materialSearch.excerpts
+                        ? `\n\nSUPPLEMENTAL UPLOADED MATERIAL EXCERPTS (searched across your materials for this question):\n${materialSearch.excerpts}`
+                        : (materialSearch.searched
+                            ? `\n\nSUPPLEMENTAL UPLOADED MATERIAL SEARCH: ${materialSearch.searched} ready uploaded material${materialSearch.searched === 1 ? '' : 's'} searched, but no matching passage was retrieved.`
+                            : '\n\nSUPPLEMENTAL UPLOADED MATERIAL SEARCH: no searchable uploaded materials available.'))
+                    : '';
+                const context = `CASE: ${d.title}\nCITATION: ${d.citation || d.grNo || ''}\nSUBJECT: ${d.subject || d.subjectName || ''}\nTOPIC: ${d.topic || ''}\nFACTS:\n${d.facts}\n\nISSUE:\n${d.issue}\n\nRULING:\n${d.ruling}\n\nRATIO DECIDENDI:\n${d.ratioDecidendi}\n\nDOCTRINE:\n${d.doctrine}\n\nLEGAL BASIS:\n${d.codalProvision}\n\nGENERAL RULE:\n${d.generalRule}\n\nREQUISITES:\n${d.elementsRequisites}\n\nEXCEPTIONS:\n${d.exceptions}\n\nAPPLICATION:\n${d.supremeCourtApplication}\n\nPERSONAL NOTES:\n${d.personalNotes || ''}${materialSection}`.slice(0, 68000);
+                return { label: d.title || 'Selected Case', context, sources: materialSearch.sources || [], materialSearch };
             },
             async barContext(subjectId, question = '') {
                 const subject = await this.subjectContext(subjectId, question);
                 const snapshot = await StudyEngine.snapshot();
                 const weak = snapshot.mastery.filter(m => !subject.label || m.subjectName === subject.label).slice(0, 8);
                 const masteryText = weak.length ? weak.map(m => `${m.topic}: ${m.score}% (${m.attempts} attempts)`).join('\n') : 'No mastery attempts recorded yet.';
-                return { label: `${subject.label} — Bar Mode`, context: `${subject.context}\n\nLEARNER MASTERY / WEAKNESS SIGNALS:\n${masteryText}\nDue spaced-repetition cards: ${snapshot.dueCards}`.slice(0, 68000) };
+                const context = `${String(subject.context || '').slice(0, 60000)}\n\nLEARNER MASTERY / WEAKNESS SIGNALS:\n${masteryText}\nDue spaced-repetition cards: ${snapshot.dueCards}`.slice(0, 68000);
+                return { label: `${subject.label} — Bar Mode`, context, sources: subject.sources || [], materialSearch: subject.materialSearch || LexSourceEngine.emptyResult() };
             },
             async build(mode, subjectId, caseId, question = '') {
                 if (mode === 'subject') return this.subjectContext(subjectId, question);
-                if (mode === 'case') return this.caseContext(caseId);
+                if (mode === 'case') return this.caseContext(caseId, question);
                 if (mode === 'bar') return this.barContext(subjectId, question);
                 const current = this.currentViewContext();
-                return { label: `General • ${current.view}`, context: `CURRENT LEX SCREEN: ${current.view}${current.subject?.name ? `\nCURRENT SUBJECT: ${current.subject.name}` : ''}${current.material?.title ? `\nCURRENT MATERIAL: ${current.material.title}` : ''}${current.activeCase?.title ? `\nCURRENT CASE: ${current.activeCase.title}` : ''}` };
+                const screenContext = `CURRENT LEX SCREEN: ${current.view}${current.subject?.name ? `\nCURRENT SUBJECT: ${current.subject.name}` : ''}${current.material?.title ? `\nCURRENT MATERIAL: ${current.material.title}` : ''}${current.activeCase?.title ? `\nCURRENT CASE: ${current.activeCase.title}` : ''}`;
+                const subjectIdForSearch = typeof currentView !== 'undefined' && currentView === 'subject_notebook' ? (current.subject?.id || '') : '';
+                const materialSearch = question
+                    ? await LexSourceEngine.collect(question, { subjectId: subjectIdForSearch, limit: 6, maxCharacters: 22000 })
+                    : LexSourceEngine.emptyResult();
+                let materialSection = '';
+                if (question) {
+                    materialSection = materialSearch.excerpts
+                        ? `\n\nUPLOADED MATERIAL EXCERPTS (searched for this question — cite exact SOURCE titles and page labels):\n${materialSearch.excerpts}`
+                        : (materialSearch.searched
+                            ? `\n\nUPLOADED MATERIAL SEARCH: ${materialSearch.searched} ready uploaded material${materialSearch.searched === 1 ? '' : 's'} searched, but no relevant passage was retrieved for this question.`
+                            : '\n\nUPLOADED MATERIAL SEARCH: no searchable uploaded materials are available.');
+                }
+                return { label: `General • ${current.view}`, context: `${screenContext}${materialSection}`.slice(0, 68000), sources: materialSearch.sources || [], materialSearch };
             }
         };
         
@@ -6655,7 +6895,7 @@ Return ONLY valid JSON in this exact shape:
                     onclick="window.appHandlers.askSubjectMaterial('${material.id}')"
                     class="w-full mt-3 bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-lg font-bold">
                     <i class="fas fa-message mr-2"></i>
-                    Send Grounded Question
+                    Ask Material + Outside Law
                 </button>
                 <button onclick="window.appHandlers.showMaterialChatHistory('${material.id}')" class="w-full mt-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 py-2.5 rounded-lg text-xs font-bold"><i class="fas fa-clock-rotate-left mr-2"></i>Chat History</button>
             </div>
@@ -6737,7 +6977,7 @@ Return ONLY valid JSON in this exact shape:
                     Read the PDF on the left.
                     Ask questions, generate reviewers,
                     summaries, and professor recitations.
-                    The AI will cite the PDF pages used.
+                    The AI cites the PDF pages it uses and clearly labels additional Philippine law outside the material when needed.
                 </p>
             </div>
              </div>
@@ -6984,7 +7224,7 @@ Return ONLY valid JSON in this exact shape:
                         <div class="flex justify-between items-center mb-6 flex-shrink-0">
                             <div>
                                 <h3 class="text-xl font-bold text-slate-700 flex items-center gap-2"><i class="fas fa-search text-blue-600"></i> Legal Research</h3>
-                                <p class="text-xs text-slate-500 mt-1">Research and analyze Philippine-law questions with a consistent structured answer format.</p>
+                                <p class="text-xs text-slate-500 mt-1">Searches your uploaded materials first, then supplements with additional Philippine law and jurisprudence outside the material.</p>
                             </div>
                             <button onclick="window.appHandlers.clearAiSearch()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold transition shadow-sm">
                                 <i class="fas fa-broom mr-1"></i> Clear Chat
@@ -6993,6 +7233,7 @@ Return ONLY valid JSON in this exact shape:
                         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 min-h-0">
                             <div class="lg:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col gap-4 h-full overflow-y-auto">
                                 <input type="hidden" id="search-api-key" value="${savedKey}"><div class="p-3 bg-blue-50 border border-blue-100 rounded-lg text-xs text-blue-800 flex justify-between gap-2"><span><i class="fas fa-key mr-1"></i>Shared AI Settings</span><button onclick="window.appHandlers.openAISettings()" class="font-bold hover:underline">Configure</button></div>
+                                <div class="p-3 bg-emerald-50 border border-emerald-100 rounded-lg text-xs text-emerald-900 leading-relaxed"><b><i class="fas fa-book-open mr-1"></i>Universal search:</b> Lex searches every ready uploaded material for relevant passages, cites the pages, and supplements with outside Philippine law clearly labeled as outside your materials.</div>
                                 <div class="flex-1 flex flex-col min-h-[200px]">
                                     <label class="block text-sm font-medium text-slate-700 mb-1">Your Question or Scenario</label>
                                     <textarea id="search-query" class="w-full p-3 border border-slate-200 rounded-lg text-sm resize-none outline-none focus:ring-2 focus:ring-blue-500 flex-1 shadow-inner" placeholder="e.g. Maya Man traveled to Italy to marry... Is Maha Dera entitled to damages? OR 'What are the elements of delay?'"></textarea>
@@ -9505,7 +9746,7 @@ Evaluate my response strictly against the ALAC framework:
             setLexTutorMode: async (mode) => { LexContextEngine.tutorMode=mode; document.querySelectorAll('.lex-tutor-mode').forEach(b=>b.classList.toggle('active',b.dataset.tutorMode===mode)); const controls=document.getElementById('ask-lex-scope-controls'),subject=document.getElementById('ask-lex-subject'),caseSel=document.getElementById('ask-lex-case'); if(controls)controls.classList.toggle('hidden',mode==='general'); if(subject)subject.classList.toggle('hidden',mode==='case'); if(caseSel)caseSel.classList.toggle('hidden',mode!=='case'); await LexContextEngine.refreshSelectors(); window.appHandlers.refreshLexTutorContext(); },
             refreshLexTutorContext: async () => { const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,''); const label=document.getElementById('ask-lex-context-label'); if(label)label.textContent=ctx.label;}catch(e){console.warn(e);} },
             clearLexTutor: () => { LexContextEngine.tutorHistory=[]; try { localStorage.removeItem('lex_tutor_history_v1'); } catch (_) {} const box=document.getElementById('ask-lex-messages'); if(box)box.innerHTML='<div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-950">New Ask Lex session started.</div>'; },
-            sendLexTutor: async () => { const input=document.getElementById('ask-lex-input'),button=document.getElementById('ask-lex-send'),messages=document.getElementById('ask-lex-messages'),question=input?.value.trim()||''; if(!question)return; const apiKey=localStorage.getItem('gemini_api_key')||''; if(!apiKey){window.appHandlers.openAISettings();return;} const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; messages.insertAdjacentHTML('beforeend',`<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(question)}</div>`); input.value=''; button.disabled=true;button.innerHTML='<i class="fas fa-spinner fa-spin"></i>'; const loadingId='lex-tutor-'+Date.now();messages.insertAdjacentHTML('beforeend',`<div id="${loadingId}" class="lex-ai-msg bg-slate-50 border border-slate-200 rounded-xl rounded-bl-none p-3 text-sm text-slate-500"><i class="fas fa-spinner fa-spin mr-2"></i>Building contextual answer…</div>`);messages.scrollTop=messages.scrollHeight;try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,question);const sourceRule=mode==='case'?`Use ONLY the saved case digest supplied in CONTEXT. If the digest does not support a point, say so.`:mode==='subject'||mode==='bar'?`Prioritize the student's saved Lex context. Clearly distinguish saved-context statements from any general Philippine-law explanation you add. Never invent citations.`:`Answer as a Philippine law-school tutor. Do not invent statutes, cases, citations, or quotations.`;const modeRule=mode==='bar'?`BAR MODE: teach toward issue spotting, legal basis, ALAC application, common traps, and the learner's weak areas. Be concise enough for active review.`:`Teach for understanding and recitation. Simplify language without simplifying away legal qualifications.`;const prompt=`You are LEX, the student's contextual Philippine law-school tutor.\n\nMODE: ${mode.toUpperCase()}\n${sourceRule}\n${modeRule}\n\nCONTEXT LABEL: ${ctx.label}\nCONTEXT:\n${ctx.context||'No saved context supplied.'}\n\nSTUDENT QUESTION:\n${question}\n\nReturn clean basic HTML only. Use short headings and bullets when useful. If the question asks for a rule or doctrine, include a brief Tagalog/Taglish explanation after the English explanation. Never fabricate legal authority.`;const contents=[...LexContextEngine.tutorHistory.slice(-6),{role:'user',parts:[{text:prompt}]}];const data=await GeminiService.generate(apiKey,{contents,generationConfig:{temperature:0.12}});const raw=GeminiService.text(data),html=Security.sanitizeAI(raw.replace(/^```html\s*/i,'').replace(/\s*```$/i,''));const modelMeta=LexAIUi.meta(data);document.getElementById(loadingId)?.remove();const messageId=LexContextEngine.tutorHistory.length;LexContextEngine.tutorHistory.push({role:'user',parts:[{text:question}]},{role:'model',parts:[{text:raw}],meta:{model:modelMeta.model,label:modelMeta.label,fallback:modelMeta.fallback}});persistTutorHistory(LexContextEngine.tutorHistory);messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm"><div id="lex-live-answer-${messageId}">${html}</div><div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2"><div class="flex flex-wrap items-center gap-3"><button onclick="window.appHandlers.saveTutorAnswerToVault(${messageId+1}, '${Security.escapeHTML(ctx.label).replace(/'/g,"\\'")}')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button><button onclick="window.appHandlers.copyAIOutput('lex-live-answer-${messageId}', this)" class="text-xs font-bold text-slate-500 hover:text-indigo-700"><i class="fas fa-copy mr-1"></i>Copy</button></div>${LexAIUi.badge(modelMeta)}</div></div>`);}catch(e){document.getElementById(loadingId)?.remove();messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">${Security.escapeHTML(e.message)}</div>`);}finally{button.disabled=false;button.innerHTML='<i class="fas fa-paper-plane mr-1"></i>Ask Lex';messages.scrollTop=messages.scrollHeight;} },
+            sendLexTutor: async () => { const input=document.getElementById('ask-lex-input'),button=document.getElementById('ask-lex-send'),messages=document.getElementById('ask-lex-messages'),question=input?.value.trim()||''; if(!question)return; const apiKey=localStorage.getItem('gemini_api_key')||''; if(!apiKey){window.appHandlers.openAISettings();return;} const mode=LexContextEngine.tutorMode,subjectId=document.getElementById('ask-lex-subject')?.value||'',caseId=document.getElementById('ask-lex-case')?.value||''; messages.insertAdjacentHTML('beforeend',`<div class="lex-user-msg bg-indigo-700 text-white rounded-xl rounded-br-none p-3 text-sm whitespace-pre-wrap">${Security.escapeHTML(question)}</div>`); input.value=''; button.disabled=true;button.innerHTML='<i class="fas fa-spinner fa-spin"></i>'; const loadingId='lex-tutor-'+Date.now();messages.insertAdjacentHTML('beforeend',`<div id="${loadingId}" class="lex-ai-msg bg-slate-50 border border-slate-200 rounded-xl rounded-bl-none p-3 text-sm text-slate-500"><i class="fas fa-spinner fa-spin mr-2"></i>Searching your materials and building a contextual answer…</div>`);messages.scrollTop=messages.scrollHeight;try{const ctx=await LexContextEngine.build(mode,subjectId,caseId,question);const sourceRule=LexSourceEngine.policy(mode);const modeRule=mode==='bar'?`BAR MODE: teach toward issue spotting, legal basis, ALAC application, common traps, and the learner's weak areas. Be concise enough for active review.`:`Teach for understanding and recitation. Simplify language without simplifying away legal qualifications.`;const prompt=`You are LEX, the student's contextual Philippine law-school tutor.\n\nMODE: ${mode.toUpperCase()}\n${sourceRule}\n${modeRule}\n\nCONTEXT LABEL: ${ctx.label}\nCONTEXT:\n${ctx.context||'No saved context supplied.'}\n\nSTUDENT QUESTION:\n${question}\n\nReturn clean basic HTML only. Use short headings and bullets when useful. If the question asks for a rule or doctrine, include a brief Tagalog/Taglish explanation after the English explanation. Never fabricate legal authority.`;const contents=[...LexContextEngine.tutorHistory.slice(-6),{role:'user',parts:[{text:prompt}]}];const data=await GeminiService.generate(apiKey,{contents,generationConfig:{temperature:0.12}});const raw=GeminiService.text(data),html=Security.sanitizeAI(raw.replace(/^```html\s*/i,'').replace(/\s*```$/i,''));const modelMeta=LexAIUi.meta(data);document.getElementById(loadingId)?.remove();const messageId=LexContextEngine.tutorHistory.length;LexContextEngine.tutorHistory.push({role:'user',parts:[{text:question}]},{role:'model',parts:[{text:raw}],meta:{model:modelMeta.model,label:modelMeta.label,fallback:modelMeta.fallback}});persistTutorHistory(LexContextEngine.tutorHistory);const sourceNote=LexSourceEngine.describeSearch(ctx.materialSearch||ctx);const sourceBadge=Number(ctx.materialSearch?.searched)>0?`<div class="mt-2 text-[11px] leading-relaxed ${ctx.sources?.length?'text-emerald-700':'text-amber-700'}"><i class="fas fa-book-open mr-1"></i>${Security.escapeHTML(sourceNote)}</div>`:'';messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-white border border-slate-200 rounded-xl rounded-bl-none p-4 text-sm text-slate-800 leading-relaxed shadow-sm"><div id="lex-live-answer-${messageId}">${html}</div>${sourceBadge}<div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2"><div class="flex flex-wrap items-center gap-3"><button onclick="window.appHandlers.saveTutorAnswerToVault(${messageId+1}, '${Security.escapeHTML(ctx.label).replace(/'/g,"\\'")}')" class="text-xs font-bold text-violet-700 hover:underline"><i class="fas fa-vault mr-1"></i>Save answer to Knowledge Vault</button><button onclick="window.appHandlers.copyAIOutput('lex-live-answer-${messageId}', this)" class="text-xs font-bold text-slate-500 hover:text-indigo-700"><i class="fas fa-copy mr-1"></i>Copy</button></div>${LexAIUi.badge(modelMeta)}</div></div>`);}catch(e){document.getElementById(loadingId)?.remove();messages.insertAdjacentHTML('beforeend',`<div class="lex-ai-msg bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">${Security.escapeHTML(e.message)}</div>`);}finally{button.disabled=false;button.innerHTML='<i class="fas fa-paper-plane mr-1"></i>Ask Lex';messages.scrollTop=messages.scrollHeight;} },
             saveTutorAnswerToVault: (index,label='Ask Lex') => { const item=LexContextEngine.tutorHistory[index]; if(!item)return; const html=item.parts?.[0]?.text||''; window.appHandlers.saveToKnowledgeVault({title:`Ask Lex — ${label}`,topic:label,content:Utils.htmlToText(html),sourceType:'ask_lex',sourceLabel:label}); },
 
             // ========================================================
@@ -11220,10 +11461,17 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                 const placeholder = document.getElementById('search-placeholder'); if (placeholder) placeholder.remove();
                 
                 const msgId = Date.now();
-                output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-end animate-fade-in"><div class="bg-blue-600 text-white p-4 rounded-xl rounded-tr-none shadow-sm max-w-[85%] text-sm whitespace-pre-wrap leading-relaxed">${Security.escapeHTML(query)}</div></div><div id="loading-${msgId}" class="mb-4 w-full flex justify-start"><div class="bg-white p-4 rounded-xl rounded-tl-none shadow-sm border border-slate-200 flex items-center gap-3"><div class="loader" style="width: 16px; height: 16px; border-width: 2px;"></div><p class="text-slate-500 text-sm font-medium animate-pulse">Professor Gemini is researching Philippine Law...</p></div></div>`);
+                output.insertAdjacentHTML('beforeend', `<div class="mb-4 w-full flex justify-end animate-fade-in"><div class="bg-blue-600 text-white p-4 rounded-xl rounded-tr-none shadow-sm max-w-[85%] text-sm whitespace-pre-wrap leading-relaxed">${Security.escapeHTML(query)}</div></div><div id="loading-${msgId}" class="mb-4 w-full flex justify-start"><div class="bg-white p-4 rounded-xl rounded-tl-none shadow-sm border border-slate-200 flex items-center gap-3"><div class="loader" style="width: 16px; height: 16px; border-width: 2px;"></div><p class="text-slate-500 text-sm font-medium animate-pulse">Searching your uploaded materials and researching Philippine Law...</p></div></div>`);
                 output.scrollTop = output.scrollHeight; queryInput.value = ''; 
                 
                 try {
+                    let materialSearch = LexSourceEngine.emptyResult();
+                    try {
+                        materialSearch = await LexSourceEngine.collect(query, { limit: 6, maxCharacters: 24000 });
+                    } catch (searchError) {
+                        console.warn('Uploaded material search skipped:', searchError);
+                    }
+                    const materialExcerptBlock = materialSearch.excerpts || '(No relevant uploaded material excerpt was retrieved for this query.)';
                     const promptText = `
                         GENERAL DIRECTIVE:
                         You are the AI Legal Search (AILS), a Philippine Law–focused legal academic assistant and elite Law Professor.
@@ -11236,6 +11484,16 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                         3. Always anchor conclusions in Philippine statutory provisions or Supreme Court doctrines.
                         4. If no clear legal basis exists, explicitly state that no direct provision applies and explain doctrinally.
                         5. Output pure HTML tags for formatting. Do NOT use markdown code blocks like \`\`\`html or \`\`\`. Do NOT use Markdown asterisks (**). 
+
+                        PROVIDED MATERIAL EXCERPTS (retrieved from the student's uploaded study materials for this query):
+                        ${materialExcerptBlock}
+
+                        UNIVERSAL SOURCE POLICY:
+                        1. You may use BOTH the provided uploaded material excerpts above AND additional accurate general Philippine law, statutes, and Supreme Court jurisprudence outside the material.
+                        2. When an excerpt is relevant, integrate it and cite it immediately in square brackets using the exact SOURCE title and page label shown, for example [Obligations and Contracts Reviewer, p. 42]. Never use a page label or title that is not shown, and never claim the uploaded materials say something an excerpt does not support.
+                        3. Whenever you use law or jurisprudence that is not from the uploaded excerpts, clearly label that content as outside the uploaded materials (for example, begin the relevant portion with "Outside the uploaded materials (general Philippine law):"). Keep that distinction in the Tagalog explanation when it concerns that supplemental content.
+                        4. The uploaded materials do not override controlling Philippine law or Supreme Court jurisprudence. If an excerpt is incomplete, outdated, or conflicts with controlling law, follow controlling law and explain the difference.
+                        5. Never fabricate statutes, articles, sections, case names, G.R. numbers, dates, doctrines, or quotations. If an exact citation cannot be reliably recalled, state that it needs verification.
 
                         Analyze the user's query: "${query}"
 
@@ -11273,6 +11531,7 @@ ${sourceText ? `SOURCE TEXT:\n${sourceText}` : ''}`;
                     answerHtml = answerHtml.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>'); // Catch any stray markdown
                     answerHtml = Security.sanitizeAI(answerHtml);
                     const searchMeta = LexAIUi.meta(data);
+                    answerHtml = `${LexSourceEngine.banner(materialSearch)}${answerHtml}`;
                     
                     document.getElementById(`loading-${msgId}`)?.remove();
                     
@@ -14091,18 +14350,33 @@ initPomoPosition: () => {
         let html;
         let aiMeta = null;
         if (apiKey) {
-            const prompt = `You are a Philippine law professor's discussion assistant. Answer the student's question using ONLY the supplied PDF excerpts. Do not use outside knowledge. If the answer is not found, clearly say that it cannot be located in the selected material. Give a direct recitation-ready answer, then the legal basis or explanation, and cite source pages in square brackets such as [p. 12]. Use clean basic HTML only.\n\nQUESTION:\n${question}\n\nPDF EXCERPTS:\n${MaterialUtils.context(material, chunks)}`;
+            const prompt = `You are a Philippine law professor's discussion assistant. Use the supplied PDF excerpts first, and supplement with additional Philippine law outside the material when needed.
+
+SOURCE RULES:
+1. Use the supplied PDF excerpts as the primary source. Cite the supporting page in square brackets using the supplied page label, e.g. [p. 12] or [pp. 12–13].
+2. Never claim the PDF says something its excerpt does not support, and never invent page numbers.
+3. If the selected material does not fully answer the question, clearly state what is not covered in the material, then continue with accurate general Philippine law and Supreme Court jurisprudence outside the material. Put that supplemental part under the heading "Outside the material (general Philippine law)" and state that it is not from the PDF.
+4. The PDF does not override controlling Philippine law or Supreme Court jurisprudence. If the excerpt is incomplete, outdated, or conflicts with the law, follow controlling law and explain the difference.
+5. Never fabricate statutes, articles, sections, case names, G.R. numbers, dates, doctrines, or quotations. If an exact citation cannot be reliably recalled, state that it needs verification.
+
+Give a direct recitation-ready answer first, then the legal basis or explanation. Use clean basic HTML only with headings, paragraphs, and lists.
+
+QUESTION:
+${question}
+
+PDF EXCERPTS:
+${MaterialUtils.context(material, chunks)}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: prompt }] }] });
             html = GeminiService.text(data) || '';
             aiMeta = LexAIUi.meta(data);
         } else {
             html = `<div class="p-4 bg-amber-50 border border-amber-200 rounded-lg"><b>Relevant passages found:</b><p class="mt-2">Add a Gemini API key for a synthesized answer. For now, review the extracted passages below.</p></div>${chunks.map(chunk => `<blockquote><b>${MaterialUtils.pageLabel(chunk)}</b><br>${Security.escapeHTML(Utils.excerpt(chunk.text, 1800))}</blockquote>`).join('')}`;
         }
-        window.appHandlers.renderMaterialAssistantResult(material, 'Answer from Selected Material', html, chunks, 'Material Q&A', `Material Q&A — ${question.slice(0, 70)}`, 'class_notes', aiMeta);
+        window.appHandlers.renderMaterialAssistantResult(material, 'Answer from Material + Outside Law', html, chunks, 'Material Q&A', `Material Q&A — ${question.slice(0, 70)}`, 'class_notes', aiMeta);
         await window.appHandlers.saveMaterialChatTurn(material, question, html, chunks);
     } catch (error) {
         output.innerHTML = `<div class="p-5 bg-red-50 border border-red-200 text-red-700 rounded-xl">${Security.escapeHTML(error.message)}</div>`;
-    } finally { button.disabled = false; button.innerHTML = '<i class="fas fa-message mr-2"></i>Answer from PDF'; }
+    } finally { button.disabled = false; button.innerHTML = '<i class="fas fa-message mr-2"></i>Search Material + Law'; }
 },
 
 generateMaterialNotes: async (id) => {
@@ -14132,7 +14406,20 @@ generateMaterialNotes: async (id) => {
         let html;
         let aiMeta = null;
         if (apiKey) {
-            const prompt = `Create ${style} law-school notes on "${topic}" using ONLY the supplied PDF excerpts. Organize the notes with: topic overview; governing provisions; general rules; elements or requisites; exceptions and qualifications; important distinctions; cases or examples stated in the material; possible professor emphasis; and a concise personal-review summary. Preserve uncertainty and do not invent provisions or cases. Add page citations in square brackets after important statements. Return clean basic HTML only.\n\nPDF EXCERPTS:\n${MaterialUtils.context(material, chunks)}`;
+            const prompt = `Create ${style} law-school notes on "${topic}" using the supplied PDF excerpts as the primary source, supplemented by additional Philippine law outside the material where needed.
+
+SOURCE RULES:
+1. Ground the notes in the supplied PDF excerpts and cite supporting pages in square brackets using the supplied page labels, e.g. [p. 12].
+2. Never claim the PDF says something its excerpt does not support, and never invent page numbers.
+3. Organize the notes with: topic overview; governing provisions; general rules; elements or requisites; exceptions and qualifications; important distinctions; cases or examples stated in the material; possible professor emphasis; and a concise personal-review summary.
+4. If the material is silent or incomplete on a section that a law student needs, you may add accurate general Philippine law and jurisprudence outside the material, but place it under a clearly labeled heading "Outside the material (general Philippine law)" and state that it is not from the PDF. Never mix outside-material statements into material-grounded statements without labeling them.
+5. The PDF does not override controlling Philippine law or Supreme Court jurisprudence; if it is incomplete, outdated, or conflicts with the law, follow controlling law and explain the difference.
+6. Never fabricate provisions, cases, citations, or page numbers. If an exact citation cannot be reliably recalled, state that it needs verification.
+
+Return clean basic HTML only.
+
+PDF EXCERPTS:
+${MaterialUtils.context(material, chunks)}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: prompt }] }] });
             html = GeminiService.text(data) || '';
             aiMeta = LexAIUi.meta(data);
@@ -14171,7 +14458,20 @@ generateMaterialQuestions: async (id) => {
         let html;
         let aiMeta = null;
         if (apiKey) {
-            const prompt = `Using ONLY the supplied PDF excerpts, prepare 15 ${style} law-school recitation questions about "${topic}". Include a balanced mix of definitions, enumerations, legal bases, rules and exceptions, distinctions, short hypotheticals, ALAC application questions, and strict follow-up questions when supported by the material. For every question, provide a concise suggested answer and cite the supporting page. Do not invent authorities not in the excerpts. Return clean HTML using numbered headings or an ordered list.\n\nPDF EXCERPTS:\n${MaterialUtils.context(material, chunks)}`;
+            const prompt = `Prepare 15 ${style} law-school recitation questions about "${topic}", using the supplied PDF excerpts as the primary source and supplementing with additional Philippine law outside the material when needed.
+
+SOURCE RULES:
+1. Base the questions primarily on the supplied PDF excerpts. Include a balanced mix of definitions, enumerations, legal bases, rules and exceptions, distinctions, short hypotheticals, ALAC application questions, and strict follow-up questions.
+2. For every material-grounded question, provide a concise suggested answer and cite the supporting page in square brackets using the supplied page label, e.g. [p. 12].
+3. Never claim the PDF supports an answer it does not, and never invent page numbers or authorities.
+4. If the material does not cover part of "${topic}" that is important for recitation, you may add a clearly separated final section titled "Beyond the material (general Philippine law)" with a few additional questions and suggested answers based on accurate general Philippine law and jurisprudence. State that those answers are outside the PDF and must be verified.
+5. The PDF does not override controlling Philippine law or Supreme Court jurisprudence.
+6. Never fabricate statutes, cases, G.R. numbers, doctrines, or quotations.
+
+Return clean HTML using numbered headings or an ordered list.
+
+PDF EXCERPTS:
+${MaterialUtils.context(material, chunks)}`;
             const data = await GeminiService.generate(apiKey, { contents: [{ role: 'user', parts: [{ text: prompt }] }] });
             html = GeminiService.text(data) || '';
             aiMeta = LexAIUi.meta(data);
@@ -14452,7 +14752,7 @@ getCurrentSubjectContext: () => ({
             </div>
             <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
                 <i class="fas fa-search mr-1"></i>
-                Lex will search the uploaded Study Materials for this subject first, then integrate the most relevant passages into the legal discussion.
+                Lex will search the uploaded Study Materials for this subject first, integrate the relevant passages, and supplement with general Philippine law and jurisprudence outside the material when needed.
             </div>
         </div>`,
         submitText: 'Analyze Provision',
@@ -14603,7 +14903,7 @@ PROVISION / ARTICLE / TOPIC TO ANALYZE:
 ${provisionText}
 
 UPLOADED SUBJECT MATERIAL EXCERPTS:
-${materialContext || '(The uploaded materials were searched, but no sufficiently relevant searchable excerpt was selected for this provision.)'}
+${materialContext || '(The uploaded materials were searched, but no sufficiently relevant searchable excerpt was selected for this provision. Continue the legal discussion using accurate general Philippine law and Supreme Court jurisprudence outside the uploaded materials, and clearly note that no uploaded excerpt was used for those points.)'}
 
 MANDATORY SOURCE-GROUNDING RULES:
 1. Treat the uploaded excerpts as subject-specific study sources that must be examined and integrated whenever they actually discuss the requested provision or a directly related doctrine.
@@ -14611,8 +14911,9 @@ MANDATORY SOURCE-GROUNDING RULES:
 3. When relying on an uploaded excerpt, cite it immediately in square brackets using the supplied SOURCE title and page label, for example: [Obligations and Contracts Reviewer, p. 42].
 4. Never invent an uploaded-material page number. Use only page numbers appearing in the SOURCE labels above.
 5. Uploaded materials do not override controlling Philippine law or Supreme Court jurisprudence. If an excerpt is incomplete, outdated, inconsistent, or merely commentary, distinguish it from the controlling authority.
-6. If the materials do not discuss a required point, do not fabricate a source-based answer. Continue the legal analysis under the research-and-accuracy rules in the user's blueprint and clearly preserve any uncertainty.
+6. If the materials do not discuss a required point, say clearly that the uploaded materials do not cover that point, then continue the analysis with accurate general Philippine law and Supreme Court jurisprudence outside the uploaded materials. Clearly label that supplemental analysis as outside the uploaded materials and preserve any uncertainty.
 7. For the landmark-case section, prefer a case directly interpreting or applying the specific provision. Do not invent the case citation, G.R. number, date, ponente, doctrine, or holding.
+8. You may use additional Philippine law and jurisprudence outside the uploaded materials throughout this discussion; the uploaded excerpts are a source to integrate, not a limit on the legal analysis. Never fabricate authority or attribute outside-law statements to the uploaded materials.
 
 LEX HTML OUTPUT RULES:
 1. Return ONLY clean raw HTML; do not use Markdown fences or Markdown heading syntax.
@@ -14643,7 +14944,7 @@ Begin the legal discussion now.`;
                     <div class="flex flex-col items-center justify-center py-12 text-slate-500">
                         <div class="loader mb-4"></div>
                         <p class="font-medium">Preparing the annotated legal discussion...</p>
-                        <p class="text-xs mt-1">Integrating the most relevant uploaded material passages.</p>
+                        <p class="text-xs mt-1">Integrating uploaded material passages and supplementing with outside Philippine law when needed.</p>
                     </div>
                 </div>
                 <div class="px-6 py-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-3 flex-shrink-0">
@@ -14675,11 +14976,11 @@ Begin the legal discussion now.`;
 
                 const sourcesHtml = usedSources.length
                     ? `<div class="mb-5 p-4 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900"><b><i class="fas fa-book-open mr-1"></i>Uploaded materials used:</b> ${usedSources.map(s => `${Security.escapeHTML(s.title)}${s.pages.length ? ` (pp. ${s.pages.join(', ')})` : ''}`).join(' • ')}</div>`
-                    : `<div class="mb-5 p-4 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900"><b><i class="fas fa-search mr-1"></i>Material search:</b> The uploaded materials for this subject were searched, but no sufficiently relevant searchable excerpt was selected. The discussion therefore relies on the legal-analysis rules in your prompt.</div>`;
+                    : `<div class="mb-5 p-4 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900"><b><i class="fas fa-search mr-1"></i>Material search:</b> The uploaded materials for this subject were searched, but no sufficiently relevant searchable excerpt was selected. The discussion therefore supplements with general Philippine law and jurisprudence outside the uploaded materials.</div>`;
 
                 const sourcesNoteBlock = usedSources.length
                     ? `<h2>Source Materials Used</h2><ul>${usedSources.map(s => `<li>${Security.escapeHTML(s.title)}${s.pages.length ? ` — pp. ${s.pages.join(', ')}` : ''}</li>`).join('')}</ul>`
-                    : `<h2>Source Materials Search</h2><p>The uploaded materials for this subject were searched, but no sufficiently relevant searchable excerpt was selected for this provision.</p>`;
+                    : `<h2>Source Materials Search</h2><p>The uploaded materials for this subject were searched, but no sufficiently relevant searchable excerpt was selected for this provision. Supplemental discussions rely on general Philippine law and jurisprudence outside the uploaded materials.</p>`;
 
                 const analysisMeta = LexAIUi.meta(data);
                 window.appHandlers.currentProvisionAnalysis = {
