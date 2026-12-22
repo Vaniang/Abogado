@@ -3551,6 +3551,216 @@ async ocrPdf(file, onProgress = () => {}) {
                 });
             },
 
+            normalizeProvisionText(value) {
+                return String(value || '')
+                    .toLowerCase()
+                    .replace(/\br\s*\.?\s*a\s*\.?\s*/g, 'ra ')
+                    .replace(/\bno\.?\s*(?=\d)/g, '')
+                    .replace(/\barticles?\b\.?/g, 'art')
+                    .replace(/\bsections?\b\.?/g, 'sec')
+                    .replace(/\brules?\b\.?/g, 'rule')
+                    .replace(/[\u2013\u2014]/g, '-')
+                    .replace(/[^a-z0-9]+/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            },
+
+            lessonProvisionIdentity(lesson = {}) {
+                let source = this.cleanInline(lesson.provision || '', 200);
+                if (!source) {
+                    const heading = this.cleanInline(lesson.heading || '', 240);
+                    if (!heading) return { core: '', code: '' };
+                    const prefix = heading.split(/\s+[—–-]\s+|:\s+/)[0] || heading;
+                    if (!/\b(?:art|sec|rule|article|section)\b\.?\s*\d/i.test(prefix)) return { core: '', code: '' };
+                    source = prefix;
+                }
+                const normalized = this.normalizeProvisionText(String(source).replace(/\([^)]*\)/g, ' '));
+                if (!normalized) return { core: '', code: '' };
+                const tokens = normalized.split(' ');
+                const cores = [];
+                const code = [];
+                for (let i = 0; i < tokens.length; i++) {
+                    const token = tokens[i];
+                    const label = token === 'article' ? 'art' : token === 'section' ? 'sec' : token;
+                    const next = tokens[i + 1] || '';
+                    if (['art', 'sec', 'rule'].includes(label) && /^\d/.test(next)) {
+                        cores.push(`${label} ${next}`);
+                        i++;
+                    } else if (token === 'ra' && /^\d/.test(next)) {
+                        code.push(`${token} ${next}`);
+                        i++;
+                    } else if (!/^\d+$/.test(token)) {
+                        code.push(token);
+                    }
+                }
+                if (!cores.length) return { core: normalized, code: '' };
+                return {
+                    core: [...new Set(cores)].join('|'),
+                    code: [...new Set(code)].join(' ')
+                };
+            },
+
+            sameProvisionIdentity(first, second) {
+                if (!first || !second || !first.core || !second.core) return false;
+                if (first.core !== second.core) return false;
+                if (!first.code || !second.code) return true;
+                return first.code === second.code;
+            },
+
+            sameLessonProvision(first, second) {
+                return this.sameProvisionIdentity(this.lessonProvisionIdentity(first), this.lessonProvisionIdentity(second));
+            },
+
+            mergeTextBlock(first, second, limit = 8000, separator = '\n\n') {
+                const left = this.cleanText(first || '', limit);
+                const right = this.cleanText(second || '', limit);
+                if (!left) return right;
+                if (!right) return left;
+                const norm = value => value.toLowerCase().replace(/\s+/g, ' ').trim();
+                const a = norm(left);
+                const b = norm(right);
+                if (a === b) return left;
+                if (a.includes(b)) return left.slice(0, limit);
+                if (b.includes(a)) return right.slice(0, limit);
+                return `${left}${separator}${right}`.slice(0, limit);
+            },
+
+            mergeShortText(first, second, limit = 800, separator = ' · ') {
+                const left = this.cleanInline(first || '', limit);
+                const right = this.cleanInline(second || '', limit);
+                if (!left) return right;
+                if (!right) return left;
+                const norm = value => value.toLowerCase().replace(/\s+/g, ' ').trim();
+                const a = norm(left);
+                const b = norm(right);
+                if (a === b || a.includes(b) || b.includes(a)) return a.length >= b.length ? left : right;
+                return `${left}${separator}${right}`.slice(0, limit);
+            },
+
+            mergeItemLists(first = [], second = [], keyFn = item => JSON.stringify(item)) {
+                const merged = [];
+                const seen = new Set();
+                [...this.asList(first), ...this.asList(second)].forEach(item => {
+                    if (!item) return;
+                    const key = String(keyFn(item) || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                    if (!key || seen.has(key)) return;
+                    seen.add(key);
+                    merged.push(item);
+                });
+                return merged;
+            },
+
+            mergeLessonRecords(primary = {}, incoming = {}) {
+                const base = { ...(primary || {}) };
+                const extra = incoming || {};
+                const notesA = String(base.notes || '');
+                const notesB = String(extra.notes || '');
+                const notes = !notesA.trim() ? notesB
+                    : (!notesB.trim() ? notesA
+                    : (notesA.trim() === notesB.trim() ? notesA : `${notesA.replace(/\s+$/, '')}\n\n${notesB.replace(/^\s+/, '')}`));
+                return {
+                    ...base,
+                    id: base.id || extra.id || '',
+                    subjectId: base.subjectId || extra.subjectId || '',
+                    semesterId: base.semesterId || extra.semesterId || null,
+                    order: Math.min(Number(base.order || 0), Number(extra.order || 0)),
+                    heading: base.heading || extra.heading || '',
+                    provision: base.provision || extra.provision || '',
+                    generalRule: this.mergeTextBlock(base.generalRule, extra.generalRule, 8000),
+                    elements: this.mergeItemLists(base.elements, extra.elements, item => `${item.title || ''}|${item.explanation || ''}`),
+                    exceptions: this.mergeItemLists(base.exceptions, extra.exceptions, item => `${item.title || ''}|${item.basis || ''}|${item.text || ''}`),
+                    exceptionsToExceptions: this.mergeItemLists(base.exceptionsToExceptions, extra.exceptionsToExceptions, item => `${item.title || ''}|${item.basis || ''}|${item.text || ''}`),
+                    codalText: this.mergeTextBlock(base.codalText, extra.codalText, 12000),
+                    illustrations: this.mergeItemLists(base.illustrations, extra.illustrations, item => `${item.title || ''}|${item.situation || ''}|${item.answer || ''}|${item.application || ''}`),
+                    relatedProvisions: this.mergeItemLists(base.relatedProvisions, extra.relatedProvisions, item => `${item.label || ''}|${item.description || ''}|${item.application || ''}`),
+                    drills: this.mergeItemLists(base.drills, extra.drills, item => `${item.title || ''}|${item.provision || ''}|${this.asList(item.items).join('||')}|${item.memoryAid || ''}`),
+                    keyPoints: this.mergeItemLists(base.keyPoints, extra.keyPoints, item => String(item || '')),
+                    memoryAid: this.mergeShortText(base.memoryAid, extra.memoryAid, 800),
+                    sourceNote: this.mergeShortText(base.sourceNote, extra.sourceNote, 800),
+                    generationFocus: this.mergeTextBlock(base.generationFocus, extra.generationFocus, 800, ' · '),
+                    sourceMaterials: (() => {
+                        const list = [];
+                        const seen = new Map();
+                        [...this.asList(base.sourceMaterials), ...this.asList(extra.sourceMaterials)].forEach(source => {
+                            if (!source) return;
+                            const title = String(source.title || '').trim();
+                            if (!title) return;
+                            const key = title.toLowerCase();
+                            if (!seen.has(key)) {
+                                const entry = { title, pages: new Set() };
+                                seen.set(key, entry);
+                                list.push(entry);
+                            }
+                            const entry = seen.get(key);
+                            this.asList(source.pages).forEach(page => entry.pages.add(page));
+                        });
+                        return list.map(entry => ({ title: entry.title, pages: [...entry.pages].sort((a, b) => a - b) }));
+                    })(),
+                    sourceSyllabusCount: Math.max(Number(base.sourceSyllabusCount || 0), Number(extra.sourceSyllabusCount || 0)),
+                    notes,
+                    notesUpdated: base.notesUpdated || extra.notesUpdated || null,
+                    generated: base.generated !== false || extra.generated !== false,
+                    created: base.created || extra.created || null,
+                    updated: base.updated || extra.updated || null
+                };
+            },
+
+            consolidateLessonList(lessons = []) {
+                const sorted = this.sortLessons(lessons);
+                const entries = [];
+                sorted.forEach(lesson => {
+                    if (!lesson) return;
+                    const identity = this.lessonProvisionIdentity(lesson);
+                    const match = identity.core ? entries.find(entry => this.sameProvisionIdentity(entry.identity, identity)) : null;
+                    if (match) {
+                        match.lesson = this.mergeLessonRecords(match.lesson, lesson);
+                        if (lesson.id && lesson.id !== match.lesson.id) match.removeIds.push(lesson.id);
+                        if (!match.identity.code && identity.code) match.identity = { core: match.identity.core, code: identity.code };
+                        return;
+                    }
+                    entries.push({ lesson, removeIds: [], identity });
+                });
+                const mergedLessons = [];
+                const merges = [];
+                entries.forEach(entry => {
+                    mergedLessons.push(entry.lesson);
+                    if (entry.removeIds.length) {
+                        merges.push({
+                            primaryId: entry.lesson.id,
+                            lesson: entry.lesson,
+                            removeIds: entry.removeIds
+                        });
+                    }
+                });
+                return { lessons: mergedLessons, merges };
+            },
+
+            lessonWritePayload(record = {}) {
+                const payload = {};
+                Object.entries(record || {}).forEach(([key, value]) => {
+                    if (key === 'id' || key === '_noteStatus' || key === '_mergedFrom' || value === undefined) return;
+                    payload[key] = value;
+                });
+                return payload;
+            },
+
+            async persistLessonMerges(merges = []) {
+                for (const merge of merges) {
+                    if (!merge?.primaryId) continue;
+                    const payload = this.lessonWritePayload(merge.lesson);
+                    payload.updated = serverTimestamp();
+                    await AppDB.update(this.collectionName, merge.primaryId, payload);
+                    for (const removeId of merge.removeIds || []) {
+                        if (!removeId || removeId === merge.primaryId) continue;
+                        try {
+                            await AppDB.delete(this.collectionName, removeId);
+                        } catch (error) {
+                            console.warn('Could not remove duplicate lesson:', removeId, error);
+                        }
+                    }
+                }
+            },
+
             parseJson(raw) {
                 return parseAiJson(raw, 'The AI returned an unreadable lesson format. Please try again.');
             },
@@ -3665,20 +3875,33 @@ async ocrPdf(file, onProgress = () => {}) {
                     : Array.isArray(source.lesson_plan) ? source.lesson_plan
                     : Array.isArray(source.topics) ? source.topics
                     : Array.isArray(raw) ? raw : [];
-                const seen = new Set();
+                const seenHeadings = new Set();
+                const entries = [];
                 const plans = [];
                 for (const item of items) {
                     const record = typeof item === 'string' ? { heading: item } : (item || {});
                     const heading = this.cleanInline(record.heading || record.title || record.topic || '', 180);
                     if (!heading) continue;
-                    const key = heading.toLowerCase();
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                    plans.push({
-                        heading,
-                        provision: this.cleanInline(record.provision || record.reference || record.citation || '', 120),
-                        focus: this.cleanInline(record.focus || record.scope || record.description || '', 500)
-                    });
+                    const headingKey = heading.toLowerCase();
+                    const provision = this.cleanInline(record.provision || record.reference || record.citation || '', 120);
+                    const focus = this.cleanInline(record.focus || record.scope || record.description || '', 500);
+                    const identity = this.lessonProvisionIdentity({ provision, heading });
+                    const existingEntry = identity.core ? entries.find(entry => this.sameProvisionIdentity(entry.identity, identity)) : null;
+                    if (existingEntry) {
+                        const existingPlan = existingEntry.plan;
+                        if (focus && !existingPlan.focus.toLowerCase().includes(focus.toLowerCase())) {
+                            existingPlan.focus = this.cleanInline([existingPlan.focus, focus].filter(Boolean).join('; '), 600);
+                        }
+                        if (!existingPlan.provision && provision) existingPlan.provision = provision;
+                        if (!existingEntry.identity.code && identity.code) existingEntry.identity = { core: existingEntry.identity.core, code: identity.code };
+                        seenHeadings.add(headingKey);
+                        continue;
+                    }
+                    if (seenHeadings.has(headingKey)) continue;
+                    seenHeadings.add(headingKey);
+                    const plan = { heading, provision, focus };
+                    entries.push({ plan, identity });
+                    plans.push(plan);
                     if (plans.length >= maxLessons) break;
                 }
                 return plans;
@@ -3699,7 +3922,7 @@ async ocrPdf(file, onProgress = () => {}) {
             normalizeDraft(raw, plan = {}, meta = {}) {
                 const src = raw && typeof raw === 'object' ? raw : {};
                 const heading = this.cleanInline(src.heading || src.title || plan.heading || 'Untitled Lesson', 180);
-                const provision = this.cleanInline(src.provision || src.reference || plan.provision || '', 120);
+                const provision = this.cleanInline(plan.provision || src.provision || src.reference || '', 120);
                 const generalRule = this.cleanText(src.generalRule || src.general_rule || src.rule || plan.focus || '', 4000);
 
                 const elements = this.asList(src.elements || src.requisites || src.elementsRequisites).slice(0, 12).map(item => {
@@ -3854,6 +4077,18 @@ Return ONLY valid JSON in this exact shape:
                 const planPicked = this.selectChunksForQuery(sources.materials, focus, 9, 42000, true);
                 const planContext = this.formatChunks(planPicked, 9000);
                 const allSyllabus = sources.syllabus.slice(0, 80).map((title, index) => `${index + 1}. ${title}`).join('\n');
+                const existingLessonList = this.sortLessons(this.consolidateLessonList(view?.lessonsData || []).lessons || []).slice(0, 60).map(lesson => {
+                    const provision = this.cleanInline(lesson.provision || '', 120);
+                    const heading = this.cleanInline(lesson.heading || '', 160);
+                    if (provision && heading) return `- ${provision} — ${heading}`;
+                    return `- ${provision || heading}`;
+                }).filter(line => line !== '- ').join('\n');
+                const existingHeader = replace
+                    ? 'EXISTING LESSONS BEING REPLACED (cover the same subject scope freshly; you may reuse these provisions):'
+                    : 'EXISTING LESSONS ALREADY SAVED FOR THIS SUBJECT (do not create another lesson for the same provision):';
+                const existingRule = replace
+                    ? '4. Existing lessons are being replaced, so re-plan the subject coverage fresh from the syllabus and materials and reuse their provisions when appropriate.'
+                    : '4. Do not repeat provisions already listed under EXISTING LESSONS unless the requested focus explicitly targets that provision; if the focus explicitly targets an existing provision, return it once so its existing lesson can be updated.';
                 const planPrompt = `You are an expert Philippine law professor planning advance-reading lessons for a law student before class.
 
 SUBJECT: ${subjectName || 'Law Subject'}
@@ -3863,16 +4098,21 @@ ${allSyllabus || '(none)'}
 REQUESTED COVERAGE / FOCUS:
 ${focus || '(not specified — cover the syllabus and uploaded materials in a logical order)'}
 
+${existingHeader}
+${existingLessonList || '(none)'}
+
 UPLOADED MATERIAL EXCERPTS (sampled from the student's searchable materials):
 ${planContext || '(no searchable material excerpts available)'}
 
 TASK:
 1. Plan up to ${maxLessons} lessons. Create ${maxLessons} lessons when the available coverage supports it; create fewer only when the sources genuinely cover fewer units.
-2. Each lesson must cover ONE specific section, article, rule, or tightly connected provision cluster that a professor would discuss as one unit.
+2. Each lesson must cover ONE provision — one article, section, or rule — as a single unit. Never create two lessons for the same provision: if one provision has several connected discussions (for example, definition and sources under the same article), combine all of them into ONE lesson and list the full coverage in "focus".
 3. If a focus is given, cover it thoroughly and in order. Otherwise, follow the syllabus order first, then fill gaps from the uploaded materials.
-4. Do not invent topics unsupported by the focus, syllabus, uploaded materials, or Philippine law. Do not create lessons for review tips, study schedules, or administrative matters.
-5. Format headings like "Civil Code Art. 1156 — Definition of obligation" or "SRC Sec. 8 — Requirement of registration of securities".
-6. "focus" states the exact coverage of the lesson for the next writing step.
+${existingRule}
+5. Do not invent topics unsupported by the focus, syllabus, uploaded materials, or Philippine law. Do not create lessons for review tips, study schedules, or administrative matters.
+6. Format headings like "Civil Code Art. 1156 — Definition of obligation" or "SRC Sec. 8 — Requirement of registration of securities".
+7. "provision" must be compact and consistent, including the code or law name when clear, e.g., "Civil Code Art. 1156" or "Corporation Code Sec. 8". Use exactly the same provision string for every part of the same provision.
+8. "focus" states the exact coverage of the lesson for the next writing step.
 
 Return ONLY valid JSON in this exact shape:
 {"lessons":[{"heading":"...","provision":"...","focus":"..."}]}`;
@@ -3923,30 +4163,82 @@ Return ONLY valid JSON in this exact shape:
                 }
 
                 onProgress('Saving lessons…', `${results.length} lesson${results.length === 1 ? '' : 's'} ready to save.`, 94);
-                const existing = this.sortLessons(view.lessonsData || []);
-                const startOrder = existing.length ? Math.max(...existing.map(lesson => Number(lesson.order || 0))) + 1 : 0;
-                const saved = [];
-                for (let index = 0; index < results.length; index++) {
-                    const order = replace ? index : startOrder + index;
-                    const payload = {
-                        ...results[index],
-                        order,
-                        created: serverTimestamp(),
-                        updated: serverTimestamp()
-                    };
-                    const ref = await AppDB.add(this.collectionName, payload);
-                    saved.push({ ...results[index], id: ref.id, order });
-                }
+                const rawExisting = (view.lessonsData || []).filter(lesson => lesson && lesson.id);
+                const existing = this.sortLessons(this.consolidateLessonList(rawExisting).lessons || []);
+
+                const mergedResults = [];
+                results.forEach(result => {
+                    const target = mergedResults.find(item => this.sameLessonProvision(item, result));
+                    if (target) {
+                        Object.assign(target, this.mergeLessonRecords(target, result));
+                        return;
+                    }
+                    mergedResults.push({ ...result });
+                });
+
+                const touched = [];
+                let addedCount = 0;
+                let mergedCount = 0;
+
                 if (replace) {
-                    for (const lesson of existing) {
+                    const saved = [];
+                    for (let index = 0; index < mergedResults.length; index++) {
+                        const order = index;
+                        const payload = {
+                            ...this.lessonWritePayload(mergedResults[index]),
+                            order,
+                            created: serverTimestamp(),
+                            updated: serverTimestamp()
+                        };
+                        const ref = await AppDB.add(this.collectionName, payload);
+                        const record = { ...mergedResults[index], id: ref.id, order };
+                        saved.push(record);
+                        touched.push(record);
+                        addedCount++;
+                    }
+                    for (const lesson of rawExisting) {
                         await AppDB.delete(this.collectionName, lesson.id);
                     }
+                    view.lessonsData = this.sortLessons(saved);
+                } else {
+                    let nextOrder = existing.length ? Math.max(...existing.map(lesson => Number(lesson.order || 0))) + 1 : 0;
+                    for (const result of mergedResults) {
+                        const target = existing.find(lesson => this.sameLessonProvision(lesson, result));
+                        if (target) {
+                            const merged = this.mergeLessonRecords(target, result);
+                            const payload = this.lessonWritePayload(merged);
+                            payload.updated = serverTimestamp();
+                            await AppDB.update(this.collectionName, target.id, payload);
+                            const updated = { ...merged, id: target.id };
+                            const idx = existing.findIndex(lesson => lesson.id === target.id);
+                            if (idx >= 0) existing[idx] = updated;
+                            touched.push(updated);
+                            mergedCount++;
+                            continue;
+                        }
+                        const order = nextOrder++;
+                        const payload = {
+                            ...this.lessonWritePayload(result),
+                            order,
+                            created: serverTimestamp(),
+                            updated: serverTimestamp()
+                        };
+                        const ref = await AppDB.add(this.collectionName, payload);
+                        const record = { ...result, id: ref.id, order };
+                        existing.push(record);
+                        touched.push(record);
+                        addedCount++;
+                    }
+                    view.lessonsData = this.sortLessons(existing);
                 }
-                view.lessonsData = this.sortLessons(replace ? saved : [...existing, ...saved]);
+
                 view.lessonsLoaded = true;
                 view._lessonsSignature = view.lessonsData.map(lesson => lesson.id).join('|');
-                onProgress('Lessons ready', `${saved.length} lesson${saved.length === 1 ? '' : 's'} generated.`, 100);
-                return { count: saved.length, lessons: saved };
+                const detail = mergedCount
+                    ? `${addedCount} new • ${mergedCount} merged into existing provision${mergedCount === 1 ? '' : 's'}`
+                    : `${addedCount} lesson${addedCount === 1 ? '' : 's'} saved.`;
+                onProgress('Lessons ready', detail, 100);
+                return { count: touched.length, added: addedCount, merged: mergedCount, lessons: touched };
             }
         };
 
@@ -5261,6 +5553,7 @@ Return ONLY valid JSON in this exact shape:
                 this._lessonsSignature = '';
                 this._lessonsViewLoaded = false;
                 this.lessonsGenerating = false;
+                this._lessonMergeInFlight = false;
                 this.lessonNoteTimers = new Map();
                 this.currentMaterialId = null;
             }
@@ -5319,6 +5612,7 @@ Return ONLY valid JSON in this exact shape:
                 this._lessonsSignature = '';
                 this._lessonsViewLoaded = false;
                 this.lessonsGenerating = false;
+                this._lessonMergeInFlight = false;
                 this.activeLessonId = null;
                 this.lessonNoteTimers = new Map();
                 this.currentMaterialId = null;
@@ -5405,10 +5699,17 @@ Return ONLY valid JSON in this exact shape:
                     }
                 });
                 this.unsubscribeLessons = AppDB.subscribeQuery('lessons', 'subjectId', '==', subjectId, snapshot => {
-                    this.lessonsData = [];
-                    snapshot.forEach(record => this.lessonsData.push({ id: record.id, ...record.data() }));
-                    this.lessonsData = LessonUtils.sortLessons(this.lessonsData);
+                    const rawLessons = [];
+                    snapshot.forEach(record => rawLessons.push({ id: record.id, ...record.data() }));
+                    const consolidated = LessonUtils.consolidateLessonList(rawLessons);
+                    this.lessonsData = LessonUtils.sortLessons(consolidated.lessons);
                     this.lessonsLoaded = true;
+                    if (consolidated.merges.length && !this._lessonMergeInFlight) {
+                        this._lessonMergeInFlight = true;
+                        LessonUtils.persistLessonMerges(consolidated.merges)
+                            .catch(error => console.warn('Lesson merge failed:', error))
+                            .finally(() => { this._lessonMergeInFlight = false; });
+                    }
                     const signature = this.lessonsData.map(item => item.id).join('|');
                     const changed = signature !== this._lessonsSignature;
                     this._lessonsSignature = signature;
@@ -5660,7 +5961,7 @@ Return ONLY valid JSON in this exact shape:
                         <div>
                             <p class="text-xs uppercase tracking-widest text-rose-100 font-bold flex items-center gap-2"><i class="fas fa-book-open-reader"></i>Lessons · Advance Reading</p>
                             <h4 class="text-xl font-bold serif-text mt-1">${lessonCount ? `${lessonCount} lesson${lessonCount === 1 ? '' : 's'} ready for class discussion` : 'Prepare your lessons before class'}</h4>
-                            <p class="text-sm text-rose-50 mt-2 max-w-xl">${lessonCount ? 'Open a lesson to review the general rule, elements, exceptions, illustrations, and related provisions — then add notes while your professor discusses each section.' : (readyMaterialCount || this.syllabusData.length ? `Uses your ${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'} and ${this.syllabusData.length} syllabus topic${this.syllabusData.length === 1 ? '' : 's'} to build one lesson per section or article.` : 'Upload and process your professor’s materials or add syllabus topics, then let AI prepare structured lessons per section or article.')}</p>
+                            <p class="text-sm text-rose-50 mt-2 max-w-xl">${lessonCount ? 'Open a lesson to review the general rule, elements, exceptions, illustrations, and related provisions — then add notes while your professor discusses each provision.' : (readyMaterialCount || this.syllabusData.length ? `Uses your ${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'} and ${this.syllabusData.length} syllabus topic${this.syllabusData.length === 1 ? '' : 's'} to build one combined lesson per provision.` : 'Upload and process your professor’s materials or add syllabus topics, then let AI prepare one structured lesson per provision.')}</p>
                         </div>
                         <div class="flex flex-wrap gap-2 flex-shrink-0">
                             ${lessonCount ? `<button onclick="window.appHandlers.showSubjectLessons()" class="bg-white text-rose-700 hover:bg-rose-50 px-4 py-2 rounded-lg text-sm font-bold"><i class="fas fa-book-open mr-2"></i>Open Lessons</button>` : ''}
@@ -5709,7 +6010,7 @@ Return ONLY valid JSON in this exact shape:
                 const emptyState = `<div class="bg-white border border-dashed border-rose-300 rounded-2xl p-10 text-center">
                     <div class="w-16 h-16 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mx-auto text-2xl"><i class="fas fa-book-open-reader"></i></div>
                     <h4 class="text-xl font-bold text-slate-800 mt-4">No lessons yet</h4>
-                    <p class="text-sm text-slate-500 mt-2 max-w-md mx-auto">Lessons are your AI-prepared advance reading. The app reads your ready study materials and syllabus topics, then writes one structured lesson per section or article with a General Rule, Elements, Exceptions, Illustrations, Related Provisions, and an Add Notes box for class discussion.</p>
+                    <p class="text-sm text-slate-500 mt-2 max-w-md mx-auto">Lessons are your AI-prepared advance reading. The app reads your ready study materials and syllabus topics, then writes one structured lesson per provision — all connected discussions for the same provision stay in one lesson — with a General Rule, Elements, Exceptions, Illustrations, Related Provisions, and an Add Notes box for class discussion.</p>
                     <div class="flex flex-wrap justify-center gap-2 mt-4 text-xs font-bold">
                         <span class="px-3 py-1.5 rounded-full ${readyMaterialCount ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-folder-open mr-1"></i>${readyMaterialCount} ready material${readyMaterialCount === 1 ? '' : 's'}</span>
                         <span class="px-3 py-1.5 rounded-full ${syllabusCount ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}"><i class="fas fa-list-check mr-1"></i>${syllabusCount} syllabus topic${syllabusCount === 1 ? '' : 's'}</span>
@@ -5732,7 +6033,7 @@ Return ONLY valid JSON in this exact shape:
                             </div>
                         </div>
                         <div class="bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 rounded-2xl p-6 text-white shadow-md">
-                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold">Advance Reading · Per Section / Article</p>
+                            <p class="text-xs uppercase tracking-widest text-rose-100 font-bold">Advance Reading · One Lesson per Provision</p>
                             <h3 class="text-2xl md:text-3xl font-bold serif-text mt-1">Lessons</h3>
                             <p class="text-sm text-rose-50 mt-2 max-w-2xl">Read the prepared lesson before class, then type your notes under each lesson while your professor discusses it. Notes save automatically.</p>
                             <div class="flex flex-wrap gap-2 mt-4 text-xs font-bold">
@@ -12904,13 +13205,14 @@ initPomoPosition: () => {
                 if (!localStorage.getItem('gemini_api_key')) { alert('Please set your Gemini API key in Settings first.'); return; }
                 const readyMaterials = (view.materialsData || []).filter(m => (m.extractionStatus || m.status) === 'ready');
                 const syllabusCount = (view.syllabusData || []).length;
-                const existingCount = (view.lessonsData || []).length;
+                const existingCount = LessonUtils.consolidateLessonList(view.lessonsData || []).lessons.length;
                 Modal.show({
                     title: '<i class="fas fa-wand-magic-sparkles text-rose-600"></i> Generate Lessons',
                     hideSubmit: false,
                     content: `
                         <div class="bg-rose-50 border border-rose-200 rounded-xl p-4 text-sm text-rose-900">
-                            <p class="font-bold">AI-prepared advance reading per section or article</p>
+                            <p class="font-bold">AI-prepared advance reading — one lesson per provision</p>
+                            <p class="mt-1 text-rose-800">All discussions connected to the same provision stay in one lesson card. Generating more lessons for a provision you already have updates that lesson instead of adding another card.</p>
                             <p class="mt-1 text-rose-800">Each lesson includes the General Rule, Elements, Exceptions, Exceptions to the Exceptions (if any), Illustrations, Related Provisions and their application, a codal text section, an enumeration drill, and an Add Notes box.</p>
                         </div>
                         <div class="mt-4 flex flex-wrap gap-2 text-xs font-bold">
